@@ -1,0 +1,40 @@
+name: Publicar actualización
+
+# Cada vez que se sube un cambio a la rama "main" de GitHub, se publica
+# una actualización que la app instalada en el celular descarga sola.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Configurar Expo y EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Verificar el código (TypeScript)
+        run: npx tsc --noEmit
+
+      - name: Publicar la actualización
+        env:
+          # Se pasa por variable de entorno (no dentro del comando) para que
+          # comillas u otros símbolos del mensaje del commit no rompan nada.
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: eas update --channel main --message "${COMMIT_MESSAGE:-Actualización manual}" --non-interactive

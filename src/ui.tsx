@@ -1,0 +1,520 @@
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  LayoutChangeEvent,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { colors, coverColors, formatTime, insets } from './theme';
+import { usePlayer } from './PlayerContext';
+import { Track } from './tracks';
+
+/* ---------- Portada generada (sin imágenes externas) ---------- */
+export function Artwork({
+  seed,
+  size,
+  radius = 8,
+}: {
+  seed: string;
+  size: number;
+  radius?: number;
+}) {
+  const [base, glow] = coverColors(seed);
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: radius,
+        backgroundColor: base,
+        overflow: 'hidden',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <View
+        style={{
+          position: 'absolute',
+          top: -size * 0.3,
+          right: -size * 0.3,
+          width: size * 0.9,
+          height: size * 0.9,
+          borderRadius: size,
+          backgroundColor: glow,
+          opacity: 0.55,
+        }}
+      />
+      <Text style={{ color: 'rgba(255,255,255,0.92)', fontSize: size * 0.42 }}>♪</Text>
+    </View>
+  );
+}
+
+/* ---------- Indicador de "descargada" (círculo verde, estilo Spotify) ---------- */
+export function DownloadedBadge() {
+  return (
+    <View style={styles.badge}>
+      <Text style={styles.badgeText}>↓</Text>
+    </View>
+  );
+}
+
+/* ---------- Barra de progreso (toca para saltar a un punto) ---------- */
+export function SeekBar() {
+  const { position, duration, seekTo } = usePlayer();
+  const [width, setWidth] = useState(1);
+  const ratio = duration > 0 ? Math.min(1, position / duration) : 0;
+
+  return (
+    <View>
+      <Pressable
+        onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width || 1)}
+        onPress={(e) => duration > 0 && seekTo((e.nativeEvent.locationX / width) * duration)}
+        style={styles.seekHit}
+      >
+        <View style={styles.seekTrack}>
+          <View style={[styles.seekFill, { width: `${ratio * 100}%` }]} />
+        </View>
+        <View style={[styles.seekThumb, { left: `${ratio * 100}%` }]} />
+      </Pressable>
+      <View style={styles.timeRow}>
+        <Text style={styles.time}>{formatTime(position)}</Text>
+        <Text style={styles.time}>{formatTime(duration)}</Text>
+      </View>
+    </View>
+  );
+}
+
+/* ---------- Fila de canción ---------- */
+export function TrackRow({
+  track,
+  active,
+  onPress,
+  onMore,
+}: {
+  track: Track;
+  active?: boolean;
+  onPress: () => void;
+  onMore?: () => void;
+}) {
+  const { downloaded, downloading } = usePlayer();
+  return (
+    <Pressable onPress={onPress} style={styles.row}>
+      <Artwork seed={track.id} size={52} radius={8} />
+      <View style={{ flex: 1, marginLeft: 12 }}>
+        <Text style={[styles.rowTitle, active && { color: colors.accent }]} numberOfLines={1}>
+          {track.title}
+        </Text>
+        <View style={styles.subRow}>
+          {downloaded[track.id] && <DownloadedBadge />}
+          {downloading[track.id] && (
+            <ActivityIndicator size="small" color={colors.green} style={{ marginRight: 6 }} />
+          )}
+          <Text style={styles.rowSub} numberOfLines={1}>
+            {track.artist}
+          </Text>
+        </View>
+      </View>
+      {onMore && (
+        <Pressable onPress={onMore} hitSlop={12} style={styles.iconBtn}>
+          <Text style={styles.moreText}>•••</Text>
+        </Pressable>
+      )}
+    </Pressable>
+  );
+}
+
+/* ---------- Mini reproductor flotante ---------- */
+export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
+  const { currentTrack, isPlaying, isBuffering, togglePlay, next, position, duration } =
+    usePlayer();
+  if (!currentTrack) return null;
+  const ratio = duration > 0 ? Math.min(1, position / duration) : 0;
+  return (
+    <Pressable onPress={onOpen} style={styles.mini}>
+      <Artwork seed={currentTrack.id} size={44} radius={8} />
+      <View style={{ flex: 1, marginLeft: 12 }}>
+        <Text style={styles.rowTitle} numberOfLines={1}>
+          {currentTrack.title}
+        </Text>
+        <Text style={styles.rowSub} numberOfLines={1}>
+          {currentTrack.artist}
+        </Text>
+      </View>
+      {isBuffering && <ActivityIndicator color={colors.accent} style={{ marginRight: 8 }} />}
+      <Pressable onPress={togglePlay} hitSlop={10} style={styles.miniBtn}>
+        <Text style={styles.miniIcon}>{isPlaying ? '⏸' : '▶'}</Text>
+      </Pressable>
+      <Pressable onPress={next} hitSlop={10} style={styles.miniBtn}>
+        <Text style={styles.miniIcon}>⏭</Text>
+      </Pressable>
+      <View style={styles.miniProgress}>
+        <View style={[styles.miniProgressFill, { width: `${ratio * 100}%` }]} />
+      </View>
+    </Pressable>
+  );
+}
+
+/* ---------- Menú de canción (descargar / agregar a lista) ---------- */
+export function TrackMenu({ track, onClose }: { track: Track | null; onClose: () => void }) {
+  const { playlists, addToPlaylist, downloaded, downloading, download, removeDownloaded } =
+    usePlayer();
+  const [choosing, setChoosing] = useState(false);
+
+  const close = () => {
+    setChoosing(false);
+    onClose();
+  };
+
+  const onDownload = async () => {
+    if (!track) return;
+    const t = track;
+    close();
+    const ok = await download(t);
+    if (!ok) {
+      Alert.alert('No se pudo descargar', 'Revisa tu conexión a internet e inténtalo de nuevo.');
+    }
+  };
+
+  const isDown = !!track && !!downloaded[track.id];
+  const isBusy = !!track && !!downloading[track.id];
+
+  return (
+    <Modal visible={!!track} transparent animationType="fade" onRequestClose={close}>
+      <Pressable style={styles.backdrop} onPress={close}>
+        <Pressable style={styles.sheet} onPress={() => {}}>
+          {track && (
+            <View style={styles.sheetHeader}>
+              <Artwork seed={track.id} size={56} radius={10} />
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.rowTitle} numberOfLines={1}>
+                  {track.title}
+                </Text>
+                <Text style={styles.rowSub}>{track.artist}</Text>
+              </View>
+            </View>
+          )}
+
+          {!choosing ? (
+            <>
+              <Pressable style={styles.sheetItem} onPress={() => setChoosing(true)}>
+                <Text style={styles.sheetIcon}>＋</Text>
+                <Text style={styles.sheetLabel}>Agregar a una lista</Text>
+              </Pressable>
+              {isDown ? (
+                <Pressable
+                  style={styles.sheetItem}
+                  onPress={() => {
+                    if (track) removeDownloaded(track);
+                    close();
+                  }}
+                >
+                  <Text style={[styles.sheetIcon, { color: colors.danger }]}>✕</Text>
+                  <Text style={[styles.sheetLabel, { color: colors.danger }]}>
+                    Quitar descarga
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable style={styles.sheetItem} onPress={onDownload} disabled={isBusy}>
+                  <Text style={[styles.sheetIcon, { color: colors.green }]}>↓</Text>
+                  <Text style={styles.sheetLabel}>
+                    {isBusy ? 'Descargando…' : 'Descargar para escuchar sin conexión'}
+                  </Text>
+                </Pressable>
+              )}
+            </>
+          ) : playlists.length === 0 ? (
+            <Text style={[styles.rowSub, { marginTop: 16 }]}>
+              Aún no tienes listas. Crea una en la pestaña “Listas”.
+            </Text>
+          ) : (
+            playlists.map((p) => (
+              <Pressable
+                key={p.id}
+                style={styles.sheetItem}
+                onPress={() => {
+                  if (track) addToPlaylist(p.id, track.id);
+                  close();
+                }}
+              >
+                <Artwork seed={p.id} size={36} radius={6} />
+                <View style={{ marginLeft: 12 }}>
+                  <Text style={styles.sheetLabel}>{p.name}</Text>
+                  <Text style={styles.rowSub}>{p.trackIds.length} canciones</Text>
+                </View>
+              </Pressable>
+            ))
+          )}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+/* ---------- Reproductor completo ---------- */
+export function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  // El menú se dibuja dentro de este modal para evitar problemas de modales apilados en iOS.
+  const [menuTrack, setMenuTrack] = useState<Track | null>(null);
+  const {
+    currentTrack,
+    isPlaying,
+    isBuffering,
+    shuffle,
+    repeat,
+    togglePlay,
+    next,
+    previous,
+    toggleShuffle,
+    cycleRepeat,
+    queue,
+    playQueue,
+    downloaded,
+  } = usePlayer();
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <View style={styles.full}>
+        <View style={styles.grabber} />
+        <View style={styles.fullTop}>
+          <Pressable onPress={onClose} hitSlop={12}>
+            <Text style={styles.close}>⌄</Text>
+          </Pressable>
+          <Text style={styles.fullTopLabel}>Reproduciendo</Text>
+          <Pressable
+            onPress={() => currentTrack && setMenuTrack(currentTrack)}
+            hitSlop={12}
+            disabled={!currentTrack}
+          >
+            <Text style={styles.moreText}>•••</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.coverWrap}>
+          <Artwork seed={currentTrack?.id ?? 'none'} size={290} radius={20} />
+        </View>
+
+        <View style={styles.titleRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fullTitle} numberOfLines={1}>
+              {currentTrack?.title ?? 'Nada reproduciéndose'}
+            </Text>
+            <Text style={styles.fullArtist} numberOfLines={1}>
+              {currentTrack?.artist ?? ''}
+            </Text>
+          </View>
+          {currentTrack && downloaded[currentTrack.id] && <DownloadedBadge />}
+        </View>
+
+        <SeekBar />
+
+        <View style={styles.controls}>
+          <Pressable onPress={toggleShuffle} hitSlop={10}>
+            <Text style={[styles.ctrlSmall, shuffle && { color: colors.green }]}>🔀</Text>
+          </Pressable>
+          <Pressable onPress={previous} hitSlop={10}>
+            <Text style={styles.ctrl}>⏮</Text>
+          </Pressable>
+          <Pressable onPress={togglePlay} style={styles.playBtn}>
+            {isBuffering ? (
+              <ActivityIndicator color={colors.bg} />
+            ) : (
+              <Text style={styles.playIcon}>{isPlaying ? '⏸' : '▶'}</Text>
+            )}
+          </Pressable>
+          <Pressable onPress={next} hitSlop={10}>
+            <Text style={styles.ctrl}>⏭</Text>
+          </Pressable>
+          <Pressable onPress={cycleRepeat} hitSlop={10}>
+            <Text style={[styles.ctrlSmall, repeat !== 'off' && { color: colors.green }]}>
+              {repeat === 'one' ? '🔂' : '🔁'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <Text style={styles.queueTitle}>A continuación</Text>
+        <FlatList
+          data={queue}
+          keyExtractor={(t) => t.id}
+          style={{ flex: 1 }}
+          renderItem={({ item, index }) => (
+            <TrackRow
+              track={item}
+              active={item.id === currentTrack?.id}
+              onPress={() => playQueue(queue, index)}
+            />
+          )}
+        />
+        <TrackMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
+      </View>
+    </Modal>
+  );
+}
+
+/* ---------- Barra de pestañas inferior ---------- */
+export function TabBar<T extends string>({
+  tabs,
+  active,
+  onChange,
+}: {
+  tabs: { key: T; label: string; icon: string }[];
+  active: T;
+  onChange: (key: T) => void;
+}) {
+  return (
+    <View style={styles.tabBar}>
+      {tabs.map((t) => (
+        <Pressable key={t.key} onPress={() => onChange(t.key)} style={styles.tabItem}>
+          <Text style={[styles.tabIcon, active === t.key && { color: colors.accent }]}>
+            {t.icon}
+          </Text>
+          <Text style={[styles.tabLabel, active === t.key && { color: colors.accent }]}>
+            {t.label}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  badge: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: colors.green,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
+  },
+  badgeText: { color: colors.bg, fontSize: 11, fontWeight: '900', lineHeight: 13 },
+
+  seekHit: { paddingVertical: 12, justifyContent: 'center' },
+  seekTrack: { height: 4, borderRadius: 2, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
+  seekFill: { height: 4, backgroundColor: colors.text },
+  seekThumb: {
+    position: 'absolute',
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: colors.text,
+    marginLeft: -6,
+    top: 8,
+  },
+  timeRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  time: { color: colors.textMuted, fontSize: 12 },
+
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 16 },
+  rowTitle: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  rowSub: { color: colors.textMuted, fontSize: 13 },
+  subRow: { flexDirection: 'row', alignItems: 'center', marginTop: 3 },
+  iconBtn: { paddingHorizontal: 8, paddingVertical: 6 },
+  moreText: { color: colors.textMuted, fontSize: 14, letterSpacing: 1 },
+
+  mini: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceAlt,
+    marginHorizontal: 8,
+    marginBottom: 6,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    overflow: 'hidden',
+  },
+  miniBtn: { paddingHorizontal: 10 },
+  miniIcon: { color: colors.text, fontSize: 22 },
+  miniProgress: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  miniProgressFill: { height: 2, backgroundColor: colors.accent },
+
+  full: {
+    flex: 1,
+    backgroundColor: colors.bg,
+    paddingTop: insets.top - 14,
+    paddingBottom: insets.bottom,
+    paddingHorizontal: 24,
+  },
+  grabber: {
+    alignSelf: 'center',
+    width: 40,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceAlt,
+    marginBottom: 8,
+  },
+  fullTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  fullTopLabel: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
+  close: { color: colors.text, fontSize: 30 },
+  coverWrap: {
+    alignSelf: 'center',
+    marginVertical: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.5,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 16,
+  },
+  titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
+  fullTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
+  fullArtist: { color: colors.textMuted, fontSize: 16, marginTop: 2 },
+  controls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginVertical: 14,
+  },
+  ctrl: { color: colors.text, fontSize: 32 },
+  ctrlSmall: { color: colors.textMuted, fontSize: 22 },
+  playBtn: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.text,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playIcon: { color: colors.bg, fontSize: 28 },
+  queueTitle: { color: colors.textMuted, fontSize: 13, fontWeight: '700', marginTop: 4, marginBottom: 4 },
+
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'flex-end' },
+  sheet: {
+    backgroundColor: colors.surface,
+    padding: 20,
+    paddingBottom: insets.bottom + 8,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 14,
+    marginBottom: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.surfaceAlt,
+  },
+  sheetItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14 },
+  sheetIcon: { color: colors.text, fontSize: 20, width: 32 },
+  sheetLabel: { color: colors.text, fontSize: 16, fontWeight: '500' },
+
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(23,23,30,0.98)',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.surfaceAlt,
+    paddingTop: 8,
+    paddingBottom: insets.bottom - 4,
+  },
+  tabItem: { flex: 1, alignItems: 'center' },
+  tabIcon: { color: colors.textMuted, fontSize: 22 },
+  tabLabel: { color: colors.textMuted, fontSize: 11, marginTop: 2, fontWeight: '600' },
+});
