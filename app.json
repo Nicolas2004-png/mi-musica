@@ -2,12 +2,14 @@
   "expo": {
     "name": "Mi Música",
     "slug": "music-player",
+    "owner": "nicolas200423",
     "version": "1.0.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/59d0ba3d-1035-4ef7-a81f-9ed34a7dd238"
     },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -33,9 +35,16 @@
       [
         "expo-audio",
         {
-          "enableBackgroundPlayback": true
+          "enableBackgroundPlayback": true,
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "59d0ba3d-1035-4ef7-a81f-9ed34a7dd238"
+      }
+    }
   }
 }
