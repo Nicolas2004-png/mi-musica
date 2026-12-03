@@ -61,6 +61,7 @@ type PlayerContextValue = {
   // Artistas que el usuario sigue
   followed: Artist[];
   toggleFollow: (artist: Artist) => void;
+  followMany: (artists: Artist[]) => void;
   // Canciones guardadas en el dispositivo (incluye las descargadas)
   savedTracks: () => Track[];
   // Descargas (modo sin conexión)
@@ -128,7 +129,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Cargar listas guardadas y revisar qué canciones ya están descargadas.
   useEffect(() => {
     loadPlaylists().then(setPlaylists);
-    loadFollowed().then(setFollowed);
+    loadFollowed().then((saved) =>
+      // Mezcla lo guardado con lo que ya se haya seguido durante la carga.
+      setFollowed((cur) => [...saved, ...cur.filter((c) => !saved.some((s) => s.id === c.id))]),
+    );
     loadRecent().then((ids) => {
       // Mezcla lo guardado con lo que ya se haya reproducido durante la carga.
       setRecentIds((current) => [...current, ...ids.filter((id) => !current.includes(id))].slice(0, 12));
@@ -353,6 +357,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  // Sigue a varios artistas a la vez (sin quitar a los que ya se seguían).
+  const followMany = useCallback((artists: Artist[]) => {
+    setFollowed((prev) => {
+      const add = artists.filter((a) => !prev.some((p) => p.id === a.id));
+      if (add.length === 0) return prev;
+      const updated = [...prev, ...add];
+      saveFollowed(updated);
+      return updated;
+    });
+  }, []);
+
   const savedTracks = useCallback(
     (): Track[] => knownTracks().filter((t) => downloaded[t.id]),
     [downloaded],
@@ -410,6 +425,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       recent: recentIds.map(getTrack).filter((t): t is Track => !!t),
       followed,
       toggleFollow,
+      followMany,
       savedTracks,
       downloaded,
       downloading,
@@ -442,6 +458,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       registryReady,
       followed,
       toggleFollow,
+      followMany,
       savedTracks,
       downloaded,
       downloading,

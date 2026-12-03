@@ -16,9 +16,12 @@ import * as Updates from 'expo-updates';
 import { PlayerProvider, usePlayer } from './src/PlayerContext';
 import { Artwork, MiniPlayer, NowPlaying, TabBar, TrackMenu, TrackRow } from './src/ui';
 import { Artist, Track } from './src/tracks';
-import { Playlist } from './src/storage';
+import { Playlist, loadOnboarded, saveOnboarded } from './src/storage';
+import { GENRES, Genre } from './src/genres';
 import {
   artistTracks,
+  artistsByGenre,
+  tracksByGenre,
   popularArtists,
   popularTracks,
   searchArtists,
@@ -27,6 +30,9 @@ import {
 import { colors, coverColors, insets } from './src/theme';
 
 type Tab = 'home' | 'search' | 'playlists' | 'downloads';
+
+// Pantallas que se abren encima de las pestañas (se pueden apilar).
+type ViewItem = { kind: 'artist'; artist: Artist } | { kind: 'genre'; genre: Genre };
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'home', label: 'Inicio', icon: '⌂' },
@@ -228,10 +234,12 @@ function HomeScreen({
   onMore,
   onSearch,
   onOpenArtist,
+  onOpenGenre,
 }: {
   onMore: (t: Track) => void;
   onSearch: () => void;
   onOpenArtist: (a: Artist) => void;
+  onOpenGenre: (g: Genre) => void;
 }) {
   const { currentTrack, playQueue, recent, followed, isPlaying, togglePlay } = usePlayer();
 
@@ -317,6 +325,19 @@ function HomeScreen({
         <ErrorBox onRetry={popular.reload} detail={popular.error} />
       )}
 
+      <Text style={styles.section}>Explora por género</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+      >
+        {GENRES.map((g) => (
+          <Pressable key={g.key} onPress={() => onOpenGenre(g)} style={styles.chip}>
+            <Text style={styles.chipText}>{g.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
       <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />
 
       {followed.length === 0 && suggested.length > 0 && (
@@ -401,9 +422,11 @@ function HomeScreen({
 function SearchScreen({
   onMore,
   onOpenArtist,
+  onOpenGenre,
 }: {
   onMore: (t: Track) => void;
   onOpenArtist: (a: Artist) => void;
+  onOpenGenre: (g: Genre) => void;
 }) {
   const { currentTrack, playQueue, followed } = usePlayer();
   const [query, setQuery] = useState('');
@@ -462,6 +485,24 @@ function SearchScreen({
       {!searching && (
         <View>
           <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />
+          <Text style={styles.section}>Explorar por género</Text>
+          <View style={styles.genreGrid}>
+            {GENRES.map((g) => {
+              const [base, glow] = coverColors(`genre-${g.key}`);
+              return (
+                <Pressable
+                  key={g.key}
+                  onPress={() => onOpenGenre(g)}
+                  style={[styles.genreTile, { backgroundColor: base }]}
+                >
+                  <View style={[styles.genreGlow, { backgroundColor: glow }]} />
+                  <Text style={styles.genreText} numberOfLines={2}>
+                    {g.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <Text style={styles.section}>Artistas populares</Text>
           {popular.loading && !popular.data && <Loading />}
           {popular.error && !popular.data && (
@@ -555,6 +596,70 @@ function ArtistScreen({
           onMore={() => onMore(item)}
         />
       ))}
+      <Attribution />
+    </ScrollView>
+  );
+}
+
+/* ---------- Página de un género ---------- */
+function GenreScreen({
+  genre,
+  onBack,
+  onOpenArtist,
+  onMore,
+}: {
+  genre: Genre;
+  onBack: () => void;
+  onOpenArtist: (a: Artist) => void;
+  onMore: (t: Track) => void;
+}) {
+  const { currentTrack, playQueue } = usePlayer();
+  const artists = useAsync(() => artistsByGenre(genre.key, 20), [genre.key]);
+  const tracks = useAsync(() => tracksByGenre(genre.key, 30), [genre.key]);
+  const list = tracks.data ?? [];
+  const [base, glow] = coverColors(`genre-${genre.key}`);
+
+  return (
+    <ScrollView>
+      <Pressable onPress={onBack} hitSlop={12} style={styles.backRow}>
+        <Text style={styles.back}>‹ Atrás</Text>
+      </Pressable>
+
+      <View style={[styles.genreBanner, { backgroundColor: base }]}>
+        <View style={[styles.genreBannerGlow, { backgroundColor: glow }]} />
+        <Text style={styles.genreBannerText}>{genre.label}</Text>
+      </View>
+
+      <PlayButtons tracks={list} />
+
+      {(artists.loading || tracks.loading) && !artists.data && !tracks.data && <Loading />}
+      {artists.error && tracks.error && !artists.data && !tracks.data && (
+        <ErrorBox
+          onRetry={() => {
+            artists.reload();
+            tracks.reload();
+          }}
+          detail={tracks.error}
+        />
+      )}
+
+      <ArtistRow title={`Artistas de ${genre.label}`} artists={artists.data ?? []} onOpen={onOpenArtist} />
+
+      {list.length > 0 && <Text style={styles.section}>Canciones</Text>}
+      {list.map((item, index) => (
+        <TrackRow
+          key={item.id}
+          track={item}
+          active={item.id === currentTrack?.id}
+          onPress={() => playQueue(list, index)}
+          onMore={() => onMore(item)}
+        />
+      ))}
+
+      {!artists.loading && !tracks.loading && !artists.error && !tracks.error &&
+        list.length === 0 && (artists.data ?? []).length === 0 && (
+          <Text style={styles.empty}>No hay música disponible de este género por ahora.</Text>
+        )}
       <Attribution />
     </ScrollView>
   );
@@ -715,22 +820,142 @@ function DownloadsScreen({ onMore }: { onMore: (t: Track) => void }) {
   );
 }
 
+/* ---------- Primera vez: elegir artistas (estilo Spotify) ---------- */
+const MIN_PICK = 3;
+
+function ArtistPicker({
+  onDone,
+  onSkip,
+}: {
+  onDone: (artists: Artist[]) => void;
+  onSkip: () => void;
+}) {
+  const [genre, setGenre] = useState<string | null>(null); // null = todos
+  const [selected, setSelected] = useState<Artist[]>([]);
+
+  const list = useAsync(
+    () => (genre ? artistsByGenre(genre, 24) : popularArtists(30)),
+    [genre],
+  );
+
+  const toggle = (a: Artist) =>
+    setSelected((s) => (s.some((x) => x.id === a.id) ? s.filter((x) => x.id !== a.id) : [...s, a]));
+
+  const missing = MIN_PICK - selected.length;
+  const ready = missing <= 0;
+
+  return (
+    <View style={styles.root}>
+      <StatusBar style="light" />
+      <View style={styles.pickTop}>
+        <Text style={styles.pickCount}>
+          {selected.length > 0 ? `${selected.length} elegidos` : ''}
+        </Text>
+        <Pressable onPress={onSkip} hitSlop={12}>
+          <Text style={styles.back}>Omitir</Text>
+        </Pressable>
+      </View>
+
+      <Text style={styles.pickTitle}>Elige tus artistas favoritos</Text>
+      <Text style={styles.pickSub}>
+        Elige {MIN_PICK} o más para personalizar tu inicio. Podrás cambiarlo cuando quieras.
+      </Text>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 12 }}
+      >
+        <Pressable
+          onPress={() => setGenre(null)}
+          style={[styles.chip, genre === null && styles.chipOn]}
+        >
+          <Text style={[styles.chipText, genre === null && styles.chipTextOn]}>Todos</Text>
+        </Pressable>
+        {GENRES.map((g) => (
+          <Pressable
+            key={g.key}
+            onPress={() => setGenre(g.key)}
+            style={[styles.chip, genre === g.key && styles.chipOn]}
+          >
+            <Text style={[styles.chipText, genre === g.key && styles.chipTextOn]}>{g.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
+      <View style={{ flex: 1 }}>
+        {list.loading && !list.data && <Loading />}
+        {list.error && !list.data && <ErrorBox onRetry={list.reload} detail={list.error} />}
+        {!list.loading && !list.error && (list.data ?? []).length === 0 && (
+          <Text style={styles.empty}>No hay artistas de este género por ahora.</Text>
+        )}
+        <FlatList
+          data={list.data ?? []}
+          keyExtractor={(a) => a.id}
+          numColumns={3}
+          contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 12 }}
+          renderItem={({ item }) => {
+            const on = selected.some((x) => x.id === item.id);
+            return (
+              <Pressable onPress={() => toggle(item)} style={styles.pickItem}>
+                <View style={[styles.pickRing, on && { borderColor: colors.accent }]}>
+                  <Artwork
+                    seed={`artist-${item.id}`}
+                    size={88}
+                    radius={44}
+                    uri={item.image}
+                  />
+                  {on && (
+                    <View style={styles.pickCheck}>
+                      <Text style={styles.pickCheckText}>✓</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.artistName} numberOfLines={2}>
+                  {item.name}
+                </Text>
+              </Pressable>
+            );
+          }}
+        />
+      </View>
+
+      <Pressable
+        onPress={() => onDone(selected)}
+        disabled={!ready}
+        style={[styles.pickCta, !ready && { opacity: 0.4 }]}
+      >
+        <Text style={styles.pickCtaText}>
+          {ready ? 'Listo' : `Elige ${missing} más`}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 /* ---------- Pantalla principal ---------- */
 function Main() {
   const [tab, setTab] = useState<Tab>('home');
   const [full, setFull] = useState(false);
   const [menuTrack, setMenuTrack] = useState<Track | null>(null);
-  const [artist, setArtist] = useState<Artist | null>(null);
+  const [stack, setStack] = useState<ViewItem[]>([]);
+  const top = stack[stack.length - 1];
 
-  // El botón "atrás" de Android cierra la página del artista.
+  const openArtist = (artist: Artist) => setStack((s) => [...s, { kind: 'artist', artist }]);
+  const openGenre = (genre: Genre) => setStack((s) => [...s, { kind: 'genre', genre }]);
+  const back = () => setStack((s) => s.slice(0, -1));
+
+  // El botón "atrás" de Android cierra la pantalla de artista o de género.
+  const hasStack = stack.length > 0;
   useEffect(() => {
-    if (!artist) return;
+    if (!hasStack) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setArtist(null);
+      setStack((s) => s.slice(0, -1));
       return true;
     });
     return () => sub.remove();
-  }, [artist]);
+  }, [hasStack]);
 
   const titles: Record<Tab, string | null> = {
     home: null,
@@ -738,7 +963,7 @@ function Main() {
     playlists: 'Listas',
     downloads: 'Descargas',
   };
-  const title = artist ? null : titles[tab];
+  const title = top ? null : titles[tab];
 
   return (
     <View style={styles.root}>
@@ -746,18 +971,38 @@ function Main() {
       {title && <Text style={styles.header}>{title}</Text>}
 
       <View style={{ flex: 1 }}>
-        {artist ? (
-          <ArtistScreen artist={artist} onBack={() => setArtist(null)} onMore={setMenuTrack} />
+        {top?.kind === 'artist' ? (
+          <ArtistScreen
+            key={`artist-${top.artist.id}`}
+            artist={top.artist}
+            onBack={back}
+            onMore={setMenuTrack}
+          />
+        ) : top?.kind === 'genre' ? (
+          <GenreScreen
+            key={`genre-${top.genre.key}`}
+            genre={top.genre}
+            onBack={back}
+            onOpenArtist={openArtist}
+            onMore={setMenuTrack}
+          />
         ) : (
           <>
             {tab === 'home' && (
               <HomeScreen
                 onMore={setMenuTrack}
                 onSearch={() => setTab('search')}
-                onOpenArtist={setArtist}
+                onOpenArtist={openArtist}
+                onOpenGenre={openGenre}
               />
             )}
-            {tab === 'search' && <SearchScreen onMore={setMenuTrack} onOpenArtist={setArtist} />}
+            {tab === 'search' && (
+              <SearchScreen
+                onMore={setMenuTrack}
+                onOpenArtist={openArtist}
+                onOpenGenre={openGenre}
+              />
+            )}
             {tab === 'playlists' && <PlaylistsScreen onMore={setMenuTrack} />}
             {tab === 'downloads' && <DownloadsScreen onMore={setMenuTrack} />}
           </>
@@ -769,7 +1014,7 @@ function Main() {
         tabs={TABS}
         active={tab}
         onChange={(t) => {
-          setArtist(null);
+          setStack([]);
           setTab(t);
         }}
       />
@@ -780,10 +1025,41 @@ function Main() {
   );
 }
 
+// Decide qué mostrar al abrir: el selector de artistas (solo la primera vez) o la app.
+function Root() {
+  const { followMany } = usePlayer();
+  // undefined = cargando
+  const [onboarded, setOnboarded] = useState<boolean | undefined>(undefined);
+
+  useEffect(() => {
+    loadOnboarded().then(setOnboarded);
+  }, []);
+
+  if (onboarded === undefined) {
+    return (
+      <View style={[styles.root, { alignItems: 'center', justifyContent: 'center' }]}>
+        <StatusBar style="light" />
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
+  }
+
+  if (!onboarded) {
+    const finish = (artists: Artist[]) => {
+      if (artists.length > 0) followMany(artists);
+      saveOnboarded();
+      setOnboarded(true);
+    };
+    return <ArtistPicker onDone={finish} onSkip={() => finish([])} />;
+  }
+
+  return <Main />;
+}
+
 export default function App() {
   return (
     <PlayerProvider>
-      <Main />
+      <Root />
     </PlayerProvider>
   );
 }
@@ -1004,4 +1280,102 @@ const styles = StyleSheet.create({
   },
   offlineTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
   offlineSub: { color: colors.textMuted, fontSize: 14, marginTop: 6, lineHeight: 20 },
+
+  // Géneros
+  chip: {
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+  },
+  chipOn: { backgroundColor: colors.text },
+  chipText: { color: colors.text, fontSize: 14, fontWeight: '700' },
+  chipTextOn: { color: colors.bg },
+  genreGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
+  genreTile: {
+    width: '46%',
+    margin: '2%',
+    height: 84,
+    borderRadius: 12,
+    padding: 12,
+    overflow: 'hidden',
+  },
+  genreGlow: {
+    position: 'absolute',
+    right: -22,
+    bottom: -28,
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    opacity: 0.5,
+  },
+  genreText: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  genreBanner: {
+    marginHorizontal: 16,
+    height: 120,
+    borderRadius: 20,
+    padding: 20,
+    overflow: 'hidden',
+    justifyContent: 'flex-end',
+    marginBottom: 14,
+  },
+  genreBannerGlow: {
+    position: 'absolute',
+    top: -50,
+    right: -40,
+    width: 170,
+    height: 170,
+    borderRadius: 85,
+    opacity: 0.5,
+  },
+  genreBannerText: { color: '#fff', fontSize: 30, fontWeight: '800' },
+
+  // Selector de artistas (primera vez)
+  pickTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    height: 32,
+  },
+  pickCount: { color: colors.textMuted, fontSize: 14 },
+  pickTitle: {
+    color: colors.text,
+    fontSize: 30,
+    fontWeight: '800',
+    paddingHorizontal: 16,
+    marginTop: 16,
+  },
+  pickSub: {
+    color: colors.textMuted,
+    fontSize: 14,
+    lineHeight: 20,
+    paddingHorizontal: 16,
+    marginTop: 6,
+    marginBottom: 16,
+  },
+  pickItem: { width: '33.33%', alignItems: 'center', paddingHorizontal: 4, marginBottom: 16 },
+  pickRing: { padding: 3, borderRadius: 50, borderWidth: 3, borderColor: 'transparent' },
+  pickCheck: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickCheckText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  pickCta: {
+    backgroundColor: colors.accent,
+    borderRadius: 28,
+    paddingVertical: 16,
+    alignItems: 'center',
+    marginHorizontal: 24,
+    marginBottom: insets.bottom,
+    marginTop: 8,
+  },
+  pickCtaText: { color: '#fff', fontSize: 17, fontWeight: '800' },
 });

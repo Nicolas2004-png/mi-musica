@@ -39,6 +39,25 @@ export async function saveFollowed(artists: Artist[]): Promise<void> {
   }
 }
 
+// ¿Ya eligió el usuario sus artistas la primera vez que abrió la app?
+const ONBOARDED_KEY = 'onboarded-artists:v1';
+
+export async function loadOnboarded(): Promise<boolean> {
+  try {
+    return (await AsyncStorage.getItem(ONBOARDED_KEY)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export async function saveOnboarded(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(ONBOARDED_KEY, '1');
+  } catch {
+    // ignorar
+  }
+}
+
 const RECENT_KEY = 'recent:v1';
 
 export async function loadRecent(): Promise<string[]> {

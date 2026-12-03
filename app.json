@@ -21,7 +21,7 @@
     "android": {
       "package": "com.tuempresa.musicplayer",
       "adaptiveIcon": {
-        "backgroundColor": "#0F0F14",
+        "backgroundColor": "#FF2D55",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

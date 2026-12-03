@@ -121,6 +121,40 @@ export async function searchTracks(query: string, limit = 25): Promise<Track[]> 
   return mapTracks(await call('tracks', { search: query, limit, ...TRACK_OPTS }));
 }
 
+// Foto de un artista a partir de su identificador.
+const artistImage = (id: string) =>
+  `https://usercontent.jamendo.com?type=artist&id=${id}&width=300`;
+
+/** Artistas más escuchados de un género (una canción por artista, sin repetir). */
+export function artistsByGenre(tag: string, limit = 24): Promise<Artist[]> {
+  return cached(`genre-artists:${tag}:${limit}`, 10 * MIN, async () => {
+    const rows = await call('tracks', {
+      tags: tag,
+      groupby: 'artist_id',
+      order: 'popularity_total',
+      limit,
+      imagesize: 100,
+    });
+    const seen = new Set<string>();
+    const out: Artist[] = [];
+    for (const r of rows) {
+      const id = str(r.artist_id);
+      const name = str(r.artist_name);
+      if (!id || !name || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, name, image: artistImage(id) });
+    }
+    return out;
+  });
+}
+
+/** Canciones más escuchadas de un género esta semana. */
+export function tracksByGenre(tag: string, limit = 30): Promise<Track[]> {
+  return cached(`genre-tracks:${tag}:${limit}`, 10 * MIN, async () =>
+    mapTracks(await call('tracks', { tags: tag, order: 'popularity_week', limit, ...TRACK_OPTS })),
+  );
+}
+
 export function artistTracks(artistId: string, limit = 40): Promise<Track[]> {
   return cached(`artist-tracks:${artistId}:${limit}`, 10 * MIN, async () =>
     mapTracks(
