@@ -44,19 +44,28 @@ function greeting(): string {
 
 /* ---------- Carga de datos de internet ---------- */
 function useAsync<T>(load: () => Promise<T>, deps: unknown[]) {
-  const [state, setState] = useState<{ data: T | null; loading: boolean; error: boolean }>({
+  // error = texto del error (null si todo va bien)
+  const [state, setState] = useState<{ data: T | null; loading: boolean; error: string | null }>({
     data: null,
     loading: true,
-    error: false,
+    error: null,
   });
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    setState((s) => ({ ...s, loading: true, error: false }));
+    setState((s) => ({ ...s, loading: true, error: null }));
     load()
-      .then((data) => alive && setState({ data, loading: false, error: false }))
-      .catch(() => alive && setState((s) => ({ data: s.data, loading: false, error: true })));
+      .then((data) => alive && setState({ data, loading: false, error: null }))
+      .catch(
+        (e) =>
+          alive &&
+          setState((s) => ({
+            data: s.data,
+            loading: false,
+            error: e instanceof Error ? e.message : 'Error desconocido',
+          })),
+      );
     return () => {
       alive = false;
     };
@@ -66,13 +75,13 @@ function useAsync<T>(load: () => Promise<T>, deps: unknown[]) {
   return { ...state, reload: () => setTick((t) => t + 1) };
 }
 
-function ErrorBox({ onRetry }: { onRetry: () => void }) {
+function ErrorBox({ onRetry, detail }: { onRetry: () => void; detail?: string | null }) {
   return (
     <View style={styles.errorBox}>
       <Text style={styles.errorText}>
-        No se pudo cargar la música. Revisa tu conexión a internet. Tus canciones descargadas
-        siguen disponibles en “Descargas”.
+        No se pudo cargar la música. Tus canciones descargadas siguen disponibles en “Descargas”.
       </Text>
+      {!!detail && <Text style={styles.errorDetail}>Detalle: {detail}</Text>}
       <Pressable onPress={onRetry} style={styles.retryBtn}>
         <Text style={styles.retryText}>Reintentar</Text>
       </Pressable>
@@ -304,7 +313,9 @@ function HomeScreen({
       )}
 
       {popular.loading && !popular.data && <Loading />}
-      {popular.error && !popular.data && <ErrorBox onRetry={popular.reload} />}
+      {popular.error && !popular.data && (
+        <ErrorBox onRetry={popular.reload} detail={popular.error} />
+      )}
 
       <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />
 
@@ -398,10 +409,10 @@ function SearchScreen({
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<{
     loading: boolean;
-    error: boolean;
+    error: string | null;
     artists: Artist[];
     tracks: Track[];
-  }>({ loading: false, error: false, artists: [], tracks: [] });
+  }>({ loading: false, error: null, artists: [], tracks: [] });
   const requestRef = useRef(0);
 
   const popular = useAsync(() => popularArtists(18), []);
@@ -410,16 +421,22 @@ function SearchScreen({
     const q = query.trim();
     const id = ++requestRef.current;
     if (q.length < 2) {
-      setResult({ loading: false, error: false, artists: [], tracks: [] });
+      setResult({ loading: false, error: null, artists: [], tracks: [] });
       return;
     }
-    setResult((r) => ({ ...r, loading: true, error: false }));
+    setResult((r) => ({ ...r, loading: true, error: null }));
     const timer = setTimeout(async () => {
       const [a, t] = await Promise.allSettled([searchArtists(q), searchTracks(q)]);
       if (id !== requestRef.current) return; // llegó una búsqueda más nueva
+      const reason = a.status === 'rejected' ? a.reason : t.status === 'rejected' ? t.reason : null;
       setResult({
         loading: false,
-        error: a.status === 'rejected' && t.status === 'rejected',
+        error:
+          a.status === 'rejected' && t.status === 'rejected'
+            ? reason instanceof Error
+              ? reason.message
+              : 'Error desconocido'
+            : null,
         artists: a.status === 'fulfilled' ? a.value : [],
         tracks: t.status === 'fulfilled' ? t.value : [],
       });
@@ -447,7 +464,9 @@ function SearchScreen({
           <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />
           <Text style={styles.section}>Artistas populares</Text>
           {popular.loading && !popular.data && <Loading />}
-          {popular.error && !popular.data && <ErrorBox onRetry={popular.reload} />}
+          {popular.error && !popular.data && (
+            <ErrorBox onRetry={popular.reload} detail={popular.error} />
+          )}
           <View style={styles.artistGrid}>
             {(popular.data ?? []).map((a) => (
               <ArtistCard key={a.id} artist={a} size={92} onPress={() => onOpenArtist(a)} />
@@ -458,7 +477,7 @@ function SearchScreen({
 
       {searching && result.loading && <Loading />}
       {searching && result.error && (
-        <ErrorBox onRetry={() => setQuery((q) => q + ' ')} />
+        <ErrorBox onRetry={() => setQuery((q) => q + ' ')} detail={result.error} />
       )}
 
       {searching && !result.loading && !result.error && (
@@ -523,7 +542,7 @@ function ArtistScreen({
       <PlayButtons tracks={list} />
 
       {tracks.loading && !tracks.data && <Loading />}
-      {tracks.error && !tracks.data && <ErrorBox onRetry={tracks.reload} />}
+      {tracks.error && !tracks.data && <ErrorBox onRetry={tracks.reload} detail={tracks.error} />}
       {!tracks.loading && !tracks.error && list.length === 0 && (
         <Text style={styles.empty}>Este artista no tiene canciones disponibles.</Text>
       )}
@@ -804,6 +823,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   errorText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
+  errorDetail: { color: colors.danger, fontSize: 12, lineHeight: 17, marginTop: 8 },
   retryBtn: {
     alignSelf: 'flex-start',
     backgroundColor: colors.text,

@@ -20,11 +20,27 @@ async function call(path: string, params: Record<string, string | number | boole
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`${BASE}/${path}/?${query}`, { signal: controller.signal });
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}/${path}/?${query}`, { signal: controller.signal });
+    } catch (e) {
+      const aborted = e instanceof Error && e.name === 'AbortError';
+      throw new Error(
+        aborted
+          ? 'Jamendo tardó demasiado en responder'
+          : `Sin conexión con Jamendo (${e instanceof Error ? e.message : 'error de red'})`,
+      );
+    }
     if (!res.ok) throw new Error(`Jamendo respondió HTTP ${res.status}`);
-    const json = (await res.json()) as { headers?: { status?: string; error_message?: string }; results?: unknown };
+
+    let json: { headers?: { status?: string; code?: number; error_message?: string }; results?: unknown };
+    try {
+      json = await res.json();
+    } catch {
+      throw new Error('Jamendo devolvió una respuesta que no se pudo leer');
+    }
     if (json.headers?.status === 'failed') {
-      throw new Error(json.headers.error_message || 'Jamendo devolvió un error');
+      throw new Error(`Jamendo rechazó la petición: ${json.headers.error_message || 'sin detalle'} (código ${json.headers.code ?? '?'})`);
     }
     return Array.isArray(json.results) ? (json.results as Raw[]) : [];
   } finally {
