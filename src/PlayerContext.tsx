@@ -8,8 +8,25 @@ import React, {
   useState,
 } from 'react';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { TRACKS, Track, findTrack } from './tracks';
-import { Playlist, loadPlaylists, loadRecent, savePlaylists, saveRecent } from './storage';
+import {
+  Artist,
+  DEMO_TRACKS,
+  Track,
+  getTrack,
+  knownTracks,
+  loadPinnedTracks,
+  registerTracks,
+  savePinnedTracks,
+} from './tracks';
+import {
+  Playlist,
+  loadFollowed,
+  loadPlaylists,
+  loadRecent,
+  saveFollowed,
+  savePlaylists,
+  saveRecent,
+} from './storage';
 import { downloadTrack, isDownloaded, localUri, removeDownload } from './downloads';
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -36,11 +53,16 @@ type PlayerContextValue = {
   playlists: Playlist[];
   createPlaylist: (name: string) => void;
   deletePlaylist: (id: string) => void;
-  addToPlaylist: (playlistId: string, trackId: string) => void;
+  addToPlaylist: (playlistId: string, track: Track) => void;
   removeFromPlaylist: (playlistId: string, trackId: string) => void;
   tracksOf: (playlist: Playlist) => Track[];
   // Historial de canciones escuchadas (la más reciente primero)
   recent: Track[];
+  // Artistas que el usuario sigue
+  followed: Artist[];
+  toggleFollow: (artist: Artist) => void;
+  // Canciones guardadas en el dispositivo (incluye las descargadas)
+  savedTracks: () => Track[];
   // Descargas (modo sin conexión)
   downloaded: Record<string, boolean>;
   downloading: Record<string, boolean>;
@@ -67,6 +89,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const recentLoadedRef = useRef(false);
+  const [followed, setFollowed] = useState<Artist[]>([]);
+  // Se vuelve true cuando ya se cargaron del dispositivo las canciones guardadas.
+  const [registryReady, setRegistryReady] = useState(false);
   const [downloaded, setDownloaded] = useState<Record<string, boolean>>({});
   const [downloading, setDownloading] = useState<Record<string, boolean>>({});
 
@@ -103,20 +128,36 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Cargar listas guardadas y revisar qué canciones ya están descargadas.
   useEffect(() => {
     loadPlaylists().then(setPlaylists);
+    loadFollowed().then(setFollowed);
     loadRecent().then((ids) => {
       // Mezcla lo guardado con lo que ya se haya reproducido durante la carga.
       setRecentIds((current) => [...current, ...ids.filter((id) => !current.includes(id))].slice(0, 12));
       recentLoadedRef.current = true;
     });
-    const found: Record<string, boolean> = {};
-    for (const t of TRACKS) if (isDownloaded(t)) found[t.id] = true;
-    setDownloaded(found);
+    // Primero se recuerdan los datos de las canciones guardadas; luego se revisa
+    // cuáles tienen archivo descargado en el dispositivo.
+    loadPinnedTracks().then(() => {
+      registerTracks(DEMO_TRACKS);
+      const found: Record<string, boolean> = {};
+      for (const t of knownTracks()) if (isDownloaded(t)) found[t.id] = true;
+      setDownloaded(found);
+      setRegistryReady(true);
+    });
   }, []);
 
   // Guardar el historial cuando cambia (una vez cargado el guardado anterior).
   useEffect(() => {
     if (recentLoadedRef.current) saveRecent(recentIds);
   }, [recentIds]);
+
+  // Recordar los datos de las canciones que siguen en uso (listas, recientes y descargas).
+  useEffect(() => {
+    if (!registryReady) return;
+    const used = new Set<string>(recentIds);
+    for (const p of playlists) for (const id of p.trackIds) used.add(id);
+    for (const id of Object.keys(downloaded)) used.add(id);
+    savePinnedTracks(used);
+  }, [registryReady, recentIds, playlists, downloaded]);
 
   const loadTrack = useCallback(
     (track: Track) => {
@@ -270,14 +311,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addToPlaylist = useCallback(
-    (playlistId: string, trackId: string) =>
+    (playlistId: string, track: Track) => {
+      registerTracks([track]);
       updatePlaylists((prev) =>
         prev.map((p) =>
-          p.id === playlistId && !p.trackIds.includes(trackId)
-            ? { ...p, trackIds: [...p.trackIds, trackId] }
+          p.id === playlistId && !p.trackIds.includes(track.id)
+            ? { ...p, trackIds: [...p.trackIds, track.id] }
             : p,
         ),
-      ),
+      );
+    },
     [updatePlaylists],
   );
 
@@ -295,12 +338,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const tracksOf = useCallback(
     (playlist: Playlist): Track[] =>
-      playlist.trackIds.map(findTrack).filter((t): t is Track => !!t),
+      playlist.trackIds.map(getTrack).filter((t): t is Track => !!t),
     [],
+  );
+
+  // --- Artistas seguidos ---
+  const toggleFollow = useCallback((artist: Artist) => {
+    setFollowed((prev) => {
+      const updated = prev.some((a) => a.id === artist.id)
+        ? prev.filter((a) => a.id !== artist.id)
+        : [...prev, artist];
+      saveFollowed(updated);
+      return updated;
+    });
+  }, []);
+
+  const savedTracks = useCallback(
+    (): Track[] => knownTracks().filter((t) => downloaded[t.id]),
+    [downloaded],
   );
 
   // --- Descargas ---
   const download = useCallback(async (track: Track): Promise<boolean> => {
+    registerTracks([track]);
     setDownloading((d) => ({ ...d, [track.id]: true }));
     try {
       await downloadTrack(track);
@@ -347,7 +407,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       addToPlaylist,
       removeFromPlaylist,
       tracksOf,
-      recent: recentIds.map(findTrack).filter((t): t is Track => !!t),
+      recent: recentIds.map(getTrack).filter((t): t is Track => !!t),
+      followed,
+      toggleFollow,
+      savedTracks,
       downloaded,
       downloading,
       download,
@@ -376,6 +439,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       removeFromPlaylist,
       tracksOf,
       recentIds,
+      registryReady,
+      followed,
+      toggleFollow,
+      savedTracks,
       downloaded,
       downloading,
       download,

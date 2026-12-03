@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,10 +15,15 @@ import { StatusBar } from 'expo-status-bar';
 import * as Updates from 'expo-updates';
 import { PlayerProvider, usePlayer } from './src/PlayerContext';
 import { Artwork, MiniPlayer, NowPlaying, TabBar, TrackMenu, TrackRow } from './src/ui';
-import { TRACKS, Track } from './src/tracks';
+import { Artist, Track } from './src/tracks';
 import { Playlist } from './src/storage';
-import { Profile, loadProfile, saveProfile } from './src/profile';
-import { Onboarding } from './src/Onboarding';
+import {
+  artistTracks,
+  popularArtists,
+  popularTracks,
+  searchArtists,
+  searchTracks,
+} from './src/jamendo';
 import { colors, coverColors, insets } from './src/theme';
 
 type Tab = 'home' | 'search' | 'playlists' | 'downloads';
@@ -33,6 +40,93 @@ function greeting(): string {
   if (h < 12) return 'Buenos días';
   if (h < 19) return 'Buenas tardes';
   return 'Buenas noches';
+}
+
+/* ---------- Carga de datos de internet ---------- */
+function useAsync<T>(load: () => Promise<T>, deps: unknown[]) {
+  const [state, setState] = useState<{ data: T | null; loading: boolean; error: boolean }>({
+    data: null,
+    loading: true,
+    error: false,
+  });
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setState((s) => ({ ...s, loading: true, error: false }));
+    load()
+      .then((data) => alive && setState({ data, loading: false, error: false }))
+      .catch(() => alive && setState((s) => ({ data: s.data, loading: false, error: true })));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, tick]);
+
+  return { ...state, reload: () => setTick((t) => t + 1) };
+}
+
+function ErrorBox({ onRetry }: { onRetry: () => void }) {
+  return (
+    <View style={styles.errorBox}>
+      <Text style={styles.errorText}>
+        No se pudo cargar la música. Revisa tu conexión a internet. Tus canciones descargadas
+        siguen disponibles en “Descargas”.
+      </Text>
+      <Pressable onPress={onRetry} style={styles.retryBtn}>
+        <Text style={styles.retryText}>Reintentar</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function Loading() {
+  return <ActivityIndicator color={colors.accent} style={{ marginVertical: 28 }} />;
+}
+
+/* ---------- Tarjeta circular de artista ---------- */
+function ArtistCard({
+  artist,
+  size = 112,
+  onPress,
+}: {
+  artist: Artist;
+  size?: number;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={[styles.artistCard, { width: size + 8 }]}>
+      <Artwork seed={`artist-${artist.id}`} size={size} radius={size / 2} uri={artist.image} />
+      <Text style={styles.artistName} numberOfLines={2}>
+        {artist.name}
+      </Text>
+    </Pressable>
+  );
+}
+
+function ArtistRow({
+  title,
+  artists,
+  onOpen,
+}: {
+  title: string;
+  artists: Artist[];
+  onOpen: (a: Artist) => void;
+}) {
+  if (artists.length === 0) return null;
+  return (
+    <View>
+      <Text style={styles.section}>{title}</Text>
+      <FlatList
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        data={artists}
+        keyExtractor={(a) => a.id}
+        contentContainerStyle={{ paddingHorizontal: 12 }}
+        renderItem={({ item }) => <ArtistCard artist={item} onPress={() => onOpen(item)} />}
+      />
+    </View>
+  );
 }
 
 /* ---------- Botones "Reproducir" y "Aleatorio" ---------- */
@@ -112,307 +206,338 @@ function UpdateCard() {
   );
 }
 
-/* ---------- Inicio ---------- */
-/* ---------- Tarjeta de perfil ---------- */
-function ProfileCard({ profile, onEdit }: { profile: Profile; onEdit: () => void }) {
+function Attribution() {
   return (
-    <View style={[styles.updateCard, { marginBottom: 0 }]}>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.updateTitle}>{profile.name}</Text>
-        <Text style={styles.updateSub} numberOfLines={2}>
-          {profile.age} años · Artistas: {profile.artists.join(', ')}
-        </Text>
-      </View>
-      <Pressable onPress={onEdit} style={styles.updateBtn}>
-        <Text style={styles.updateBtnText}>Editar</Text>
-      </Pressable>
-    </View>
+    <Text style={styles.attribution}>
+      Música de Jamendo, con licencias Creative Commons. Cada canción pertenece a su autor.
+    </Text>
   );
 }
 
+/* ---------- Inicio ---------- */
 function HomeScreen({
   onMore,
   onSearch,
-  goTab,
-  profile,
-  onEditProfile,
+  onOpenArtist,
 }: {
   onMore: (t: Track) => void;
   onSearch: () => void;
-  goTab: (t: Tab) => void;
-  profile: Profile;
-  onEditProfile: () => void;
+  onOpenArtist: (a: Artist) => void;
 }) {
-  const { currentTrack, playQueue, recent, playlists, tracksOf, downloaded, isPlaying, togglePlay, toggleShuffle, shuffle } =
-    usePlayer();
+  const { currentTrack, playQueue, recent, followed, isPlaying, togglePlay } = usePlayer();
 
-  const forYou = useMemo(
-    () => TRACKS.filter((t) => profile.artists.includes(t.artist)),
-    [profile.artists],
-  );
+  const popular = useAsync(() => popularTracks(30), []);
+  const artists = useAsync(() => popularArtists(20), []);
 
-  const hero = currentTrack ?? recent[0] ?? forYou[0] ?? TRACKS[0];
-  const [heroBase, heroGlow] = coverColors(hero.id);
-  const heroPlaying = currentTrack?.id === hero.id && isPlaying;
-
-  // Mezclas automáticas: grupos de 4 canciones.
-  const mixes = useMemo(() => {
-    const out: { id: string; name: string; tracks: Track[] }[] = [];
-    for (let i = 0; i < TRACKS.length; i += 4) {
-      out.push({
-        id: `mix-${i / 4 + 1}`,
-        name: `Mezcla ${i / 4 + 1}`,
-        tracks: TRACKS.slice(i, i + 4),
-      });
+  // "Para ti": canciones de los artistas que sigues, mezcladas.
+  const followedKey = followed.map((a) => a.id).join(',');
+  const forYouState = useAsync(async () => {
+    if (followed.length === 0) return [] as Track[];
+    const lists = await Promise.all(
+      followed.slice(0, 6).map((a) => artistTracks(a.id, 10).catch(() => [] as Track[])),
+    );
+    const out: Track[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < 10; i++) {
+      for (const list of lists) {
+        const t = list[i];
+        if (t && !seen.has(t.id)) {
+          seen.add(t.id);
+          out.push(t);
+        }
+      }
     }
-    return out;
-  }, []);
+    return out.slice(0, 30);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followedKey]);
 
-  // Accesos rápidos (2 columnas): descargadas, aleatorio y hasta 4 listas.
-  const downloadedTracks = TRACKS.filter((t) => downloaded[t.id]);
-  const shortcuts: { key: string; title: string; seed: string; onPress: () => void }[] = [
-    {
-      key: 'sc-downloads',
-      title: 'Descargadas',
-      seed: 'downloads',
-      onPress: () => goTab('downloads'),
-    },
-    {
-      key: 'sc-shuffle',
-      title: 'Aleatorio',
-      seed: 'shuffle-all',
-      onPress: () => {
-        if (!shuffle) toggleShuffle();
-        playQueue(TRACKS, Math.floor(Math.random() * TRACKS.length));
-      },
-    },
-    ...playlists.slice(0, 4).map((p: Playlist) => ({
-      key: p.id,
-      title: p.name,
-      seed: p.id,
-      onPress: () => {
-        const list = tracksOf(p);
-        if (list.length > 0) playQueue(list, 0);
-        else goTab('playlists');
-      },
-    })),
-  ];
+  const popularList = popular.data ?? [];
+  const forYou = forYouState.data ?? [];
+
+  const hero = currentTrack ?? recent[0] ?? forYou[0] ?? popularList[0] ?? null;
+  const [heroBase, heroGlow] = coverColors(hero?.id ?? 'hero');
+  const heroPlaying = !!hero && currentTrack?.id === hero.id && isPlaying;
+
+  const playHero = () => {
+    if (!hero) return;
+    if (currentTrack?.id === hero.id) {
+      togglePlay();
+      return;
+    }
+    const pool = [recent, forYou, popularList].find((list) => list.some((t) => t.id === hero.id));
+    if (pool) playQueue(pool, pool.findIndex((t) => t.id === hero.id));
+    else playQueue([hero], 0);
+  };
+
+  // Artistas populares que todavía no sigues.
+  const suggested = (artists.data ?? []).filter((a) => !followed.some((f) => f.id === a.id));
 
   return (
-    <FlatList
-      data={TRACKS}
-      keyExtractor={(t) => t.id}
-      ListHeaderComponent={
+    <ScrollView keyboardShouldPersistTaps="handled">
+      <View style={styles.homeTop}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.hello}>{greeting()}</Text>
+          <Text style={styles.helloSub}>¿Qué quieres escuchar hoy?</Text>
+        </View>
+        <Pressable onPress={onSearch} style={styles.searchBtn} hitSlop={8}>
+          <Text style={styles.searchBtnIcon}>⌕</Text>
+          <Text style={styles.searchBtnText}>Buscar</Text>
+        </Pressable>
+      </View>
+
+      {hero && (
+        <View style={[styles.hero, { backgroundColor: heroBase }]}>
+          <View style={[styles.heroGlow, { backgroundColor: heroGlow }]} />
+          <Text style={styles.heroLabel}>
+            {currentTrack ? 'Reproduciendo ahora' : recent[0] ? 'Continuar escuchando' : 'Para empezar'}
+          </Text>
+          <Text style={styles.heroTitle} numberOfLines={2}>
+            {hero.title}
+          </Text>
+          <Text style={styles.heroArtist} numberOfLines={1}>
+            {hero.artist}
+          </Text>
+          <Pressable onPress={playHero} style={styles.heroPlay}>
+            <Text style={styles.heroPlayText}>{heroPlaying ? '⏸  Pausar' : '▶  Reproducir'}</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {popular.loading && !popular.data && <Loading />}
+      {popular.error && !popular.data && <ErrorBox onRetry={popular.reload} />}
+
+      <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />
+
+      {followed.length === 0 && suggested.length > 0 && (
+        <Text style={styles.hint}>Toca un artista para escuchar su música y seguirlo.</Text>
+      )}
+      <ArtistRow
+        title={followed.length === 0 ? 'Elige tus artistas' : 'Artistas populares'}
+        artists={suggested}
+        onOpen={onOpenArtist}
+      />
+
+      {forYou.length > 0 && (
         <View>
-          {/* Saludo + botón de búsqueda */}
-          <View style={styles.homeTop}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.hello} numberOfLines={1}>
-                {greeting()}, {profile.name}
-              </Text>
-              <Text style={styles.helloSub}>¿Qué quieres escuchar hoy?</Text>
-            </View>
-            <Pressable onPress={onSearch} style={styles.searchBtn} hitSlop={8}>
-              <Text style={styles.searchBtnIcon}>⌕</Text>
-              <Text style={styles.searchBtnText}>Buscar</Text>
-            </Pressable>
-          </View>
-
-          {/* Tarjeta grande "Continuar escuchando" */}
-          <View style={[styles.hero, { backgroundColor: heroBase }]}>
-            <View style={[styles.heroGlow, { backgroundColor: heroGlow }]} />
-            <Text style={styles.heroLabel}>
-              {currentTrack ? 'Reproduciendo ahora' : recent[0] ? 'Continuar escuchando' : 'Para empezar'}
-            </Text>
-            <Text style={styles.heroTitle} numberOfLines={2}>
-              {hero.title}
-            </Text>
-            <Text style={styles.heroArtist}>{hero.artist}</Text>
-            <Pressable
-              onPress={() => (currentTrack?.id === hero.id ? togglePlay() : playQueue(TRACKS, TRACKS.indexOf(hero)))}
-              style={styles.heroPlay}
-            >
-              <Text style={styles.heroPlayText}>{heroPlaying ? '⏸  Pausar' : '▶  Reproducir'}</Text>
-            </Pressable>
-          </View>
-
-          {/* Accesos rápidos */}
-          <View style={styles.shortcutGrid}>
-            {shortcuts.map((s) => (
-              <Pressable key={s.key} onPress={s.onPress} style={styles.shortcut}>
-                <View style={styles.shortcutInner}>
-                  <Artwork seed={s.seed} size={48} radius={0} />
-                  <Text style={styles.shortcutText} numberOfLines={2}>
-                    {s.title}
-                  </Text>
-                </View>
-              </Pressable>
-            ))}
-          </View>
-
-          {/* Escuchadas recientemente */}
-          {recent.length > 0 && (
-            <View>
-              <Text style={styles.section}>Escuchadas recientemente</Text>
-              <FlatList
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                data={recent}
-                keyExtractor={(t) => `recent-${t.id}`}
-                contentContainerStyle={{ paddingHorizontal: 12 }}
-                renderItem={({ item }) => (
-                  <Pressable
-                    style={styles.card}
-                    onPress={() => playQueue(recent, recent.indexOf(item))}
-                  >
-                    <Artwork seed={item.id} size={140} radius={12} />
-                    <Text style={styles.cardTitle} numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    <Text style={styles.cardSub} numberOfLines={1}>
-                      {item.artist}
-                    </Text>
-                  </Pressable>
-                )}
-              />
-            </View>
-          )}
-
-          {/* Para ti: canciones de los artistas elegidos */}
-          {forYou.length > 0 && (
-            <View>
-              <Text style={styles.section}>Para ti</Text>
-              <FlatList
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                data={forYou}
-                keyExtractor={(t) => `foryou-${t.id}`}
-                contentContainerStyle={{ paddingHorizontal: 12 }}
-                renderItem={({ item, index }) => (
-                  <Pressable style={styles.card} onPress={() => playQueue(forYou, index)}>
-                    <Artwork seed={item.id} size={140} radius={12} />
-                    <Text style={styles.cardTitle} numberOfLines={1}>
-                      {item.title}
-                    </Text>
-                    <Text style={styles.cardSub} numberOfLines={1}>
-                      {item.artist}
-                    </Text>
-                  </Pressable>
-                )}
-              />
-            </View>
-          )}
-
-          {/* Mezclas para ti */}
-          <Text style={styles.section}>Mezclas para ti</Text>
+          <Text style={styles.section}>Para ti</Text>
           <FlatList
             horizontal
             showsHorizontalScrollIndicator={false}
-            data={mixes}
-            keyExtractor={(m) => m.id}
+            data={forYou}
+            keyExtractor={(t) => `foryou-${t.id}`}
             contentContainerStyle={{ paddingHorizontal: 12 }}
-            renderItem={({ item }) => (
-              <Pressable style={styles.card} onPress={() => playQueue(item.tracks, 0)}>
-                <Artwork seed={item.id} size={140} radius={70} />
+            renderItem={({ item, index }) => (
+              <Pressable style={styles.card} onPress={() => playQueue(forYou, index)}>
+                <Artwork seed={item.id} size={140} radius={12} uri={item.image} />
                 <Text style={styles.cardTitle} numberOfLines={1}>
-                  {item.name}
+                  {item.title}
                 </Text>
                 <Text style={styles.cardSub} numberOfLines={1}>
-                  {item.tracks.length} canciones
+                  {item.artist}
                 </Text>
               </Pressable>
             )}
           />
-
-          <Text style={styles.section}>
-            Todas las canciones{downloadedTracks.length > 0 ? `  ·  ${downloadedTracks.length} sin conexión` : ''}
-          </Text>
         </View>
-      }
-      ListFooterComponent={
-        <View>
-          <ProfileCard profile={profile} onEdit={onEditProfile} />
-          <UpdateCard />
-        </View>
-      }
-      renderItem={({ item, index }) => (
-        <TrackRow
-          track={item}
-          active={item.id === currentTrack?.id}
-          onPress={() => playQueue(TRACKS, index)}
-          onMore={() => onMore(item)}
-        />
       )}
-    />
+
+      {recent.length > 0 && (
+        <View>
+          <Text style={styles.section}>Escuchadas recientemente</Text>
+          <FlatList
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            data={recent}
+            keyExtractor={(t) => `recent-${t.id}`}
+            contentContainerStyle={{ paddingHorizontal: 12 }}
+            renderItem={({ item, index }) => (
+              <Pressable style={styles.card} onPress={() => playQueue(recent, index)}>
+                <Artwork seed={item.id} size={140} radius={12} uri={item.image} />
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {item.title}
+                </Text>
+                <Text style={styles.cardSub} numberOfLines={1}>
+                  {item.artist}
+                </Text>
+              </Pressable>
+            )}
+          />
+        </View>
+      )}
+
+      {popularList.length > 0 && (
+        <View>
+          <Text style={styles.section}>Lo más escuchado esta semana</Text>
+          {popularList.map((item, index) => (
+            <TrackRow
+              key={item.id}
+              track={item}
+              active={item.id === currentTrack?.id}
+              onPress={() => playQueue(popularList, index)}
+              onMore={() => onMore(item)}
+            />
+          ))}
+        </View>
+      )}
+
+      <UpdateCard />
+      <Attribution />
+    </ScrollView>
   );
 }
 
-/* ---------- Buscar ---------- */
-function SearchScreen({ onMore }: { onMore: (t: Track) => void }) {
-  const { currentTrack, playQueue } = usePlayer();
+/* ---------- Buscar (artistas y canciones) ---------- */
+function SearchScreen({
+  onMore,
+  onOpenArtist,
+}: {
+  onMore: (t: Track) => void;
+  onOpenArtist: (a: Artist) => void;
+}) {
+  const { currentTrack, playQueue, followed } = usePlayer();
   const [query, setQuery] = useState('');
+  const [result, setResult] = useState<{
+    loading: boolean;
+    error: boolean;
+    artists: Artist[];
+    tracks: Track[];
+  }>({ loading: false, error: false, artists: [], tracks: [] });
+  const requestRef = useRef(0);
 
-  const q = query.trim().toLowerCase();
-  const results = useMemo(
-    () =>
-      q
-        ? TRACKS.filter(
-            (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q),
-          )
-        : [],
-    [q],
-  );
-  const artists = useMemo(() => Array.from(new Set(TRACKS.map((t) => t.artist))), []);
+  const popular = useAsync(() => popularArtists(18), []);
+
+  useEffect(() => {
+    const q = query.trim();
+    const id = ++requestRef.current;
+    if (q.length < 2) {
+      setResult({ loading: false, error: false, artists: [], tracks: [] });
+      return;
+    }
+    setResult((r) => ({ ...r, loading: true, error: false }));
+    const timer = setTimeout(async () => {
+      const [a, t] = await Promise.allSettled([searchArtists(q), searchTracks(q)]);
+      if (id !== requestRef.current) return; // llegó una búsqueda más nueva
+      setResult({
+        loading: false,
+        error: a.status === 'rejected' && t.status === 'rejected',
+        artists: a.status === 'fulfilled' ? a.value : [],
+        tracks: t.status === 'fulfilled' ? t.value : [],
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const searching = query.trim().length >= 2;
 
   return (
-    <View style={{ flex: 1 }}>
+    <ScrollView keyboardShouldPersistTaps="handled">
       <TextInput
         value={query}
         onChangeText={setQuery}
-        placeholder="¿Qué quieres escuchar?"
+        placeholder="Artistas o canciones"
         placeholderTextColor={colors.textMuted}
         style={styles.search}
         clearButtonMode="while-editing"
         autoCorrect={false}
+        returnKeyType="search"
       />
-      {q ? (
-        <FlatList
-          data={results}
-          keyExtractor={(t) => t.id}
-          keyboardShouldPersistTaps="handled"
-          ListEmptyComponent={<Text style={styles.empty}>No se encontraron canciones.</Text>}
-          renderItem={({ item, index }) => (
-            <TrackRow
-              track={item}
-              active={item.id === currentTrack?.id}
-              onPress={() => playQueue(results, index)}
-              onMore={() => onMore(item)}
-            />
-          )}
-        />
-      ) : (
+
+      {!searching && (
         <View>
-          <Text style={styles.section}>Explorar por artista</Text>
-          <View style={styles.tiles}>
-            {artists.map((a) => {
-              const [base, glow] = coverColors(a);
-              return (
-                <Pressable
-                  key={a}
-                  onPress={() => setQuery(a)}
-                  style={[styles.tile, { backgroundColor: base }]}
-                >
-                  <View style={[styles.tileGlow, { backgroundColor: glow }]} />
-                  <Text style={styles.tileText} numberOfLines={2}>
-                    {a}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />
+          <Text style={styles.section}>Artistas populares</Text>
+          {popular.loading && !popular.data && <Loading />}
+          {popular.error && !popular.data && <ErrorBox onRetry={popular.reload} />}
+          <View style={styles.artistGrid}>
+            {(popular.data ?? []).map((a) => (
+              <ArtistCard key={a.id} artist={a} size={92} onPress={() => onOpenArtist(a)} />
+            ))}
           </View>
         </View>
       )}
-    </View>
+
+      {searching && result.loading && <Loading />}
+      {searching && result.error && (
+        <ErrorBox onRetry={() => setQuery((q) => q + ' ')} />
+      )}
+
+      {searching && !result.loading && !result.error && (
+        <View>
+          <ArtistRow title="Artistas" artists={result.artists} onOpen={onOpenArtist} />
+          {result.tracks.length > 0 && <Text style={styles.section}>Canciones</Text>}
+          {result.tracks.map((item, index) => (
+            <TrackRow
+              key={item.id}
+              track={item}
+              active={item.id === currentTrack?.id}
+              onPress={() => playQueue(result.tracks, index)}
+              onMore={() => onMore(item)}
+            />
+          ))}
+          {result.artists.length === 0 && result.tracks.length === 0 && (
+            <Text style={styles.empty}>No se encontró nada para “{query.trim()}”.</Text>
+          )}
+        </View>
+      )}
+      <Attribution />
+    </ScrollView>
+  );
+}
+
+/* ---------- Página de un artista ---------- */
+function ArtistScreen({
+  artist,
+  onBack,
+  onMore,
+}: {
+  artist: Artist;
+  onBack: () => void;
+  onMore: (t: Track) => void;
+}) {
+  const { followed, toggleFollow, currentTrack, playQueue } = usePlayer();
+  const tracks = useAsync(() => artistTracks(artist.id), [artist.id]);
+  const list = tracks.data ?? [];
+  const isFollowing = followed.some((a) => a.id === artist.id);
+
+  return (
+    <ScrollView>
+      <Pressable onPress={onBack} hitSlop={12} style={styles.backRow}>
+        <Text style={styles.back}>‹ Atrás</Text>
+      </Pressable>
+
+      <View style={styles.artistHero}>
+        <Artwork seed={`artist-${artist.id}`} size={150} radius={75} uri={artist.image} />
+        <Text style={styles.artistTitle} numberOfLines={2}>
+          {artist.name}
+        </Text>
+        <Pressable
+          onPress={() => toggleFollow(artist)}
+          style={[styles.followBtn, isFollowing && styles.followBtnOn]}
+        >
+          <Text style={[styles.followText, isFollowing && { color: colors.text }]}>
+            {isFollowing ? 'Siguiendo ✓' : 'Seguir'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <PlayButtons tracks={list} />
+
+      {tracks.loading && !tracks.data && <Loading />}
+      {tracks.error && !tracks.data && <ErrorBox onRetry={tracks.reload} />}
+      {!tracks.loading && !tracks.error && list.length === 0 && (
+        <Text style={styles.empty}>Este artista no tiene canciones disponibles.</Text>
+      )}
+      {list.map((item, index) => (
+        <TrackRow
+          key={item.id}
+          track={item}
+          active={item.id === currentTrack?.id}
+          onPress={() => playQueue(list, index)}
+          onMore={() => onMore(item)}
+        />
+      ))}
+      <Attribution />
+    </ScrollView>
   );
 }
 
@@ -453,7 +578,7 @@ function PlaylistsScreen({ onMore }: { onMore: (t: Track) => void }) {
           </Pressable>
         </View>
         <View style={styles.detailCover}>
-          <Artwork seed={open.id} size={170} radius={16} />
+          <Artwork seed={open.id} size={170} radius={16} uri={tracks[0]?.image} />
           <Text style={styles.detailTitle} numberOfLines={2}>
             {open.name}
           </Text>
@@ -522,7 +647,7 @@ function PlaylistsScreen({ onMore }: { onMore: (t: Track) => void }) {
       ListEmptyComponent={<Text style={styles.empty}>Aún no tienes listas de reproducción.</Text>}
       renderItem={({ item }) => (
         <Pressable style={styles.gridItem} onPress={() => setOpenId(item.id)}>
-          <Artwork seed={item.id} size={150} radius={12} />
+          <Artwork seed={item.id} size={150} radius={12} uri={tracksOf(item)[0]?.image} />
           <Text style={styles.gridTitle} numberOfLines={1}>
             {item.name}
           </Text>
@@ -535,26 +660,8 @@ function PlaylistsScreen({ onMore }: { onMore: (t: Track) => void }) {
 
 /* ---------- Descargas (modo sin conexión) ---------- */
 function DownloadsScreen({ onMore }: { onMore: (t: Track) => void }) {
-  const { downloaded, downloading, download, currentTrack, playQueue } = usePlayer();
-  const [busyAll, setBusyAll] = useState(false);
-
-  const offline = TRACKS.filter((t) => downloaded[t.id]);
-  const pending = TRACKS.filter((t) => !downloaded[t.id]);
-
-  const downloadAll = async () => {
-    setBusyAll(true);
-    let failed = 0;
-    for (const t of pending) {
-      const ok = await download(t);
-      if (!ok) failed++;
-    }
-    setBusyAll(false);
-    if (failed > 0) {
-      Alert.alert('Descarga incompleta', `${failed} canciones no se pudieron descargar. Revisa tu conexión.`);
-    }
-  };
-
-  const busy = busyAll || Object.keys(downloading).length > 0;
+  const { savedTracks, currentTrack, playQueue } = usePlayer();
+  const offline = savedTracks();
 
   return (
     <FlatList
@@ -565,29 +672,16 @@ function DownloadsScreen({ onMore }: { onMore: (t: Track) => void }) {
           <View style={styles.offlineCard}>
             <Text style={styles.offlineTitle}>Escucha sin conexión</Text>
             <Text style={styles.offlineSub}>
-              {offline.length} de {TRACKS.length} canciones descargadas. Las descargadas suenan sin
-              internet y sin gastar datos.
+              {offline.length} canciones descargadas. Suenan sin internet y sin gastar datos.
+              Algunos autores no permiten descargar su música; esas solo se escuchan en línea.
             </Text>
-            {pending.length > 0 && (
-              <Pressable
-                onPress={downloadAll}
-                disabled={busy}
-                style={[styles.downloadAll, busy && { opacity: 0.6 }]}
-              >
-                {busy ? (
-                  <ActivityIndicator color={colors.bg} />
-                ) : (
-                  <Text style={styles.downloadAllText}>↓  Descargar todo ({pending.length})</Text>
-                )}
-              </Pressable>
-            )}
           </View>
           {offline.length > 0 && <PlayButtons tracks={offline} />}
         </View>
       }
       ListEmptyComponent={
         <Text style={styles.empty}>
-          Todavía no has descargado canciones. En “Inicio” pulsa ••• y elige “Descargar”.
+          Todavía no has descargado canciones. Pulsa ••• en una canción y elige “Descargar”.
         </Text>
       }
       renderItem={({ item, index }) => (
@@ -603,10 +697,21 @@ function DownloadsScreen({ onMore }: { onMore: (t: Track) => void }) {
 }
 
 /* ---------- Pantalla principal ---------- */
-function Main({ profile, onEditProfile }: { profile: Profile; onEditProfile: () => void }) {
+function Main() {
   const [tab, setTab] = useState<Tab>('home');
   const [full, setFull] = useState(false);
   const [menuTrack, setMenuTrack] = useState<Track | null>(null);
+  const [artist, setArtist] = useState<Artist | null>(null);
+
+  // El botón "atrás" de Android cierra la página del artista.
+  useEffect(() => {
+    if (!artist) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setArtist(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [artist]);
 
   const titles: Record<Tab, string | null> = {
     home: null,
@@ -614,29 +719,41 @@ function Main({ profile, onEditProfile }: { profile: Profile; onEditProfile: () 
     playlists: 'Listas',
     downloads: 'Descargas',
   };
+  const title = artist ? null : titles[tab];
 
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
-      {titles[tab] && <Text style={styles.header}>{titles[tab]}</Text>}
+      {title && <Text style={styles.header}>{title}</Text>}
 
       <View style={{ flex: 1 }}>
-        {tab === 'home' && (
-          <HomeScreen
-            onMore={setMenuTrack}
-            onSearch={() => setTab('search')}
-            goTab={setTab}
-            profile={profile}
-            onEditProfile={onEditProfile}
-          />
+        {artist ? (
+          <ArtistScreen artist={artist} onBack={() => setArtist(null)} onMore={setMenuTrack} />
+        ) : (
+          <>
+            {tab === 'home' && (
+              <HomeScreen
+                onMore={setMenuTrack}
+                onSearch={() => setTab('search')}
+                onOpenArtist={setArtist}
+              />
+            )}
+            {tab === 'search' && <SearchScreen onMore={setMenuTrack} onOpenArtist={setArtist} />}
+            {tab === 'playlists' && <PlaylistsScreen onMore={setMenuTrack} />}
+            {tab === 'downloads' && <DownloadsScreen onMore={setMenuTrack} />}
+          </>
         )}
-        {tab === 'search' && <SearchScreen onMore={setMenuTrack} />}
-        {tab === 'playlists' && <PlaylistsScreen onMore={setMenuTrack} />}
-        {tab === 'downloads' && <DownloadsScreen onMore={setMenuTrack} />}
       </View>
 
       <MiniPlayer onOpen={() => setFull(true)} />
-      <TabBar tabs={TABS} active={tab} onChange={setTab} />
+      <TabBar
+        tabs={TABS}
+        active={tab}
+        onChange={(t) => {
+          setArtist(null);
+          setTab(t);
+        }}
+      />
 
       <NowPlaying visible={full} onClose={() => setFull(false)} />
       <TrackMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
@@ -645,43 +762,9 @@ function Main({ profile, onEditProfile }: { profile: Profile; onEditProfile: () 
 }
 
 export default function App() {
-  // undefined = cargando, null = todavía no hay perfil (primera vez)
-  const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
-  const [editing, setEditing] = useState(false);
-
-  useEffect(() => {
-    loadProfile().then(setProfile);
-  }, []);
-
-  if (profile === undefined) {
-    return (
-      <View style={[styles.root, { alignItems: 'center', justifyContent: 'center' }]}>
-        <StatusBar style="light" />
-        <ActivityIndicator color={colors.accent} />
-      </View>
-    );
-  }
-
-  if (profile === null || editing) {
-    return (
-      <>
-        <StatusBar style="light" />
-        <Onboarding
-          initial={profile}
-          onCancel={profile ? () => setEditing(false) : undefined}
-          onDone={(p) => {
-            saveProfile(p);
-            setProfile(p);
-            setEditing(false);
-          }}
-        />
-      </>
-    );
-  }
-
   return (
     <PlayerProvider>
-      <Main profile={profile} onEditProfile={() => setEditing(true)} />
+      <Main />
     </PlayerProvider>
   );
 }
@@ -696,6 +779,7 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   empty: { color: colors.textMuted, padding: 24, textAlign: 'center', lineHeight: 20 },
+  hint: { color: colors.textMuted, fontSize: 13, paddingHorizontal: 16, marginTop: 18 },
   section: {
     color: colors.text,
     fontSize: 20,
@@ -704,6 +788,63 @@ const styles = StyleSheet.create({
     marginTop: 22,
     marginBottom: 10,
   },
+  attribution: {
+    color: colors.textMuted,
+    fontSize: 11,
+    textAlign: 'center',
+    paddingHorizontal: 24,
+    paddingBottom: 24,
+  },
+
+  errorBox: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: 16,
+    marginHorizontal: 16,
+    marginTop: 16,
+  },
+  errorText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.text,
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    marginTop: 12,
+  },
+  retryText: { color: colors.bg, fontWeight: '800' },
+
+  // Artistas
+  artistCard: { alignItems: 'center', marginHorizontal: 4, marginBottom: 12 },
+  artistName: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  artistGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 8 },
+  backRow: { paddingHorizontal: 16, paddingBottom: 4 },
+  artistHero: { alignItems: 'center', paddingVertical: 12 },
+  artistTitle: {
+    color: colors.text,
+    fontSize: 26,
+    fontWeight: '800',
+    marginTop: 14,
+    textAlign: 'center',
+    paddingHorizontal: 24,
+  },
+  followBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: 20,
+    paddingHorizontal: 28,
+    paddingVertical: 10,
+    marginTop: 14,
+    borderWidth: 1.5,
+    borderColor: colors.accent,
+  },
+  followBtnOn: { backgroundColor: 'transparent', borderColor: colors.textMuted },
+  followText: { color: '#fff', fontSize: 15, fontWeight: '800' },
 
   // Inicio
   homeTop: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14 },
@@ -757,31 +898,6 @@ const styles = StyleSheet.create({
   },
   heroPlayText: { color: '#111', fontWeight: '800', fontSize: 14 },
 
-  shortcutGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 12,
-    marginTop: 18,
-  },
-  shortcut: {
-    width: '50%',
-    padding: 4,
-  },
-  shortcutInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  shortcutText: {
-    flex: 1,
-    paddingHorizontal: 10,
-    color: colors.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
   card: { width: 140, marginHorizontal: 6 },
   cardTitle: { color: colors.text, fontSize: 14, fontWeight: '700', marginTop: 8 },
   cardSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
@@ -793,7 +909,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
     margin: 16,
-    marginBottom: 24,
   },
   updateTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
   updateSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
@@ -818,25 +933,6 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 16,
   },
-  tiles: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
-  tile: {
-    width: '46%',
-    margin: '2%',
-    height: 90,
-    borderRadius: 12,
-    padding: 12,
-    overflow: 'hidden',
-  },
-  tileGlow: {
-    position: 'absolute',
-    right: -20,
-    bottom: -25,
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    opacity: 0.5,
-  },
-  tileText: { color: '#fff', fontSize: 16, fontWeight: '800' },
 
   playButtons: { flexDirection: 'row', gap: 12, paddingHorizontal: 16, marginBottom: 8 },
   bigBtn: {
@@ -888,12 +984,4 @@ const styles = StyleSheet.create({
   },
   offlineTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
   offlineSub: { color: colors.textMuted, fontSize: 14, marginTop: 6, lineHeight: 20 },
-  downloadAll: {
-    backgroundColor: colors.green,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 14,
-  },
-  downloadAllText: { color: colors.bg, fontSize: 15, fontWeight: '800' },
 });

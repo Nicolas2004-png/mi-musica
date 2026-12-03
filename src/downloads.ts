@@ -7,8 +7,9 @@ import { Track } from './tracks';
 const DIR_NAME = 'downloads';
 
 function extensionOf(url: string): string {
-  const clean = url.split('?')[0].split('#')[0];
-  const match = clean.match(/\.([a-zA-Z0-9]{2,5})$/);
+  // Solo se mira la ruta (sin el dominio ni los parámetros).
+  const path = url.split('?')[0].split('#')[0].replace(/^https?:\/\/[^/]+/, '');
+  const match = path.match(/\.([a-zA-Z0-9]{2,5})$/);
   return match ? match[1].toLowerCase() : 'mp3';
 }
 
@@ -43,9 +44,13 @@ export function localUri(track: Track): string | null {
 
 /** Descarga la canción al dispositivo. Lanza un error si falla. */
 export async function downloadTrack(track: Track): Promise<void> {
+  // Respetar la licencia: si el autor no permite descargar, no se descarga.
+  if (track.downloadAllowed === false) {
+    throw new Error('El autor no permite descargar esta canción.');
+  }
   const file = fileFor(track);
   try {
-    await File.downloadFileAsync(track.url, file, { idempotent: true });
+    await File.downloadFileAsync(track.downloadUrl ?? track.url, file, { idempotent: true });
   } catch (error) {
     // No dejar archivos a medias si la descarga falló.
     try {

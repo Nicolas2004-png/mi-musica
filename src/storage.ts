@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Artist } from './tracks';
 
 export type Playlist = {
   id: string;
@@ -14,6 +15,27 @@ export async function loadPlaylists(): Promise<Playlist[]> {
     return raw ? (JSON.parse(raw) as Playlist[]) : [];
   } catch {
     return [];
+  }
+}
+
+// Artistas que el usuario sigue (se guardan solo en el dispositivo).
+const FOLLOWED_KEY = 'followed-artists:v1';
+
+export async function loadFollowed(): Promise<Artist[]> {
+  try {
+    const raw = await AsyncStorage.getItem(FOLLOWED_KEY);
+    const list = raw ? (JSON.parse(raw) as Artist[]) : [];
+    return Array.isArray(list) ? list.filter((a) => a && typeof a.id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFollowed(artists: Artist[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(FOLLOWED_KEY, JSON.stringify(artists));
+  } catch {
+    // ignorar
   }
 }
 

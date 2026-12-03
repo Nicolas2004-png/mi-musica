@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   LayoutChangeEvent,
   Modal,
   Pressable,
@@ -14,17 +15,31 @@ import { colors, coverColors, formatTime, insets } from './theme';
 import { usePlayer } from './PlayerContext';
 import { Track } from './tracks';
 
-/* ---------- Portada generada (sin imágenes externas) ---------- */
+/* ---------- Portada: imagen real si existe; si no, una portada de colores ---------- */
 export function Artwork({
   seed,
   size,
   radius = 8,
+  uri,
 }: {
   seed: string;
   size: number;
   radius?: number;
+  uri?: string;
 }) {
   const [base, glow] = coverColors(seed);
+  const [failed, setFailed] = useState(false);
+
+  if (uri && !failed) {
+    return (
+      <Image
+        source={{ uri }}
+        onError={() => setFailed(true)}
+        style={{ width: size, height: size, borderRadius: radius, backgroundColor: base }}
+      />
+    );
+  }
+
   return (
     <View
       style={{
@@ -104,7 +119,7 @@ export function TrackRow({
   const { downloaded, downloading } = usePlayer();
   return (
     <Pressable onPress={onPress} style={styles.row}>
-      <Artwork seed={track.id} size={52} radius={8} />
+      <Artwork seed={track.id} size={52} radius={8} uri={track.image} />
       <View style={{ flex: 1, marginLeft: 12 }}>
         <Text style={[styles.rowTitle, active && { color: colors.accent }]} numberOfLines={1}>
           {track.title}
@@ -136,7 +151,7 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
   const ratio = duration > 0 ? Math.min(1, position / duration) : 0;
   return (
     <Pressable onPress={onOpen} style={styles.mini}>
-      <Artwork seed={currentTrack.id} size={44} radius={8} />
+      <Artwork seed={currentTrack.id} size={44} radius={8} uri={currentTrack.image} />
       <View style={{ flex: 1, marginLeft: 12 }}>
         <Text style={styles.rowTitle} numberOfLines={1}>
           {currentTrack.title}
@@ -189,7 +204,7 @@ export function TrackMenu({ track, onClose }: { track: Track | null; onClose: ()
         <Pressable style={styles.sheet} onPress={() => {}}>
           {track && (
             <View style={styles.sheetHeader}>
-              <Artwork seed={track.id} size={56} radius={10} />
+              <Artwork seed={track.id} size={56} radius={10} uri={track.image} />
               <View style={{ flex: 1, marginLeft: 12 }}>
                 <Text style={styles.rowTitle} numberOfLines={1}>
                   {track.title}
@@ -218,6 +233,11 @@ export function TrackMenu({ track, onClose }: { track: Track | null; onClose: ()
                     Quitar descarga
                   </Text>
                 </Pressable>
+              ) : track?.downloadAllowed === false ? (
+                <View style={[styles.sheetItem, { opacity: 0.5 }]}>
+                  <Text style={styles.sheetIcon}>🚫</Text>
+                  <Text style={styles.sheetLabel}>El autor no permite descargar esta canción</Text>
+                </View>
               ) : (
                 <Pressable style={styles.sheetItem} onPress={onDownload} disabled={isBusy}>
                   <Text style={[styles.sheetIcon, { color: colors.green }]}>↓</Text>
@@ -237,7 +257,7 @@ export function TrackMenu({ track, onClose }: { track: Track | null; onClose: ()
                 key={p.id}
                 style={styles.sheetItem}
                 onPress={() => {
-                  if (track) addToPlaylist(p.id, track.id);
+                  if (track) addToPlaylist(p.id, track);
                   close();
                 }}
               >
@@ -294,7 +314,12 @@ export function NowPlaying({ visible, onClose }: { visible: boolean; onClose: ()
         </View>
 
         <View style={styles.coverWrap}>
-          <Artwork seed={currentTrack?.id ?? 'none'} size={290} radius={20} />
+          <Artwork
+            seed={currentTrack?.id ?? 'none'}
+            size={290}
+            radius={20}
+            uri={currentTrack?.image}
+          />
         </View>
 
         <View style={styles.titleRow}>

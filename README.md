@@ -28,14 +28,21 @@ Licencia **MIT**: puedes usarla, modificarla y distribuirla libremente.
 > npx expo run:android      # o: npx expo run:ios (requiere Mac)
 > ```
 
-## Tu música (y los derechos de autor)
-Edita `src/tracks.ts`. Cada canción es `{ id, title, artist, url }`, donde
-`url` apunta a un archivo de audio accesible por internet (mp3, m4a, etc.).
-Ahora mismo usa canciones de ejemplo de SoundHelix.
+## Música y artistas (Jamendo)
+El catálogo viene de [Jamendo](https://www.jamendo.com), con música bajo licencias
+Creative Commons. En la app puedes:
+- **Buscar** artistas y canciones (pestaña Buscar o botón del Inicio).
+- **Seguir** artistas desde su página; aparecen en “Tus artistas” y alimentan “Para ti”.
+- **Descargar** canciones para escucharlas sin conexión, solo si el autor lo permite
+  (la app respeta ese permiso y no descarga las que no lo permiten).
 
-Como la app permite **descargar**, usa solo música que tengas derecho a
-distribuir y descargar: la tuya, o con licencias libres (por ejemplo Creative Commons
-en Free Music Archive, Jamendo o el Internet Archive). Revisa siempre la licencia de cada canción.
+Antes de publicar la app, crea tu propio identificador gratis en
+https://devportal.jamendo.com (Applications → New application) y ponlo en
+`src/config.ts`. El que trae es el de pruebas de Jamendo, solo para desarrollo.
+Jamendo pide contactarlos si la app supera 500.000 consultas.
+
+Las canciones de ejemplo de `src/tracks.ts` (SoundHelix) solo se usan para
+no perder listas guardadas con versiones anteriores.
 
 ## Estructura
 - `App.tsx` – pantallas (Biblioteca, Listas, Descargas)
