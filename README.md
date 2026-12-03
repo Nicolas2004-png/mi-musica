@@ -36,9 +36,9 @@ Creative Commons. En la app puedes:
 - **Descargar** canciones para escucharlas sin conexión, solo si el autor lo permite
   (la app respeta ese permiso y no descarga las que no lo permiten).
 
-Antes de publicar la app, crea tu propio identificador gratis en
-https://devportal.jamendo.com (Applications → New application) y ponlo en
-`src/config.ts`. El que trae es el de pruebas de Jamendo, solo para desarrollo.
+El identificador de Jamendo de la app está en `src/config.ts` (es público, no una
+contraseña; nunca guardes ahí el `client_secret`). Si quieres usar el tuyo, créalo gratis en
+https://devportal.jamendo.com (Applications → New application) y reemplázalo ahí.
 Jamendo pide contactarlos si la app supera 500.000 consultas.
 
 Las canciones de ejemplo de `src/tracks.ts` (SoundHelix) solo se usan para
