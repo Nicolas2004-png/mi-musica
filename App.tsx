@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,6 +15,8 @@ import { PlayerProvider, usePlayer } from './src/PlayerContext';
 import { Artwork, MiniPlayer, NowPlaying, TabBar, TrackMenu, TrackRow } from './src/ui';
 import { TRACKS, Track } from './src/tracks';
 import { Playlist } from './src/storage';
+import { Profile, loadProfile, saveProfile } from './src/profile';
+import { Onboarding } from './src/Onboarding';
 import { colors, coverColors, insets } from './src/theme';
 
 type Tab = 'home' | 'search' | 'playlists' | 'downloads';
@@ -111,19 +113,45 @@ function UpdateCard() {
 }
 
 /* ---------- Inicio ---------- */
+/* ---------- Tarjeta de perfil ---------- */
+function ProfileCard({ profile, onEdit }: { profile: Profile; onEdit: () => void }) {
+  return (
+    <View style={[styles.updateCard, { marginBottom: 0 }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.updateTitle}>{profile.name}</Text>
+        <Text style={styles.updateSub} numberOfLines={2}>
+          {profile.age} años · Artistas: {profile.artists.join(', ')}
+        </Text>
+      </View>
+      <Pressable onPress={onEdit} style={styles.updateBtn}>
+        <Text style={styles.updateBtnText}>Editar</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function HomeScreen({
   onMore,
   onSearch,
   goTab,
+  profile,
+  onEditProfile,
 }: {
   onMore: (t: Track) => void;
   onSearch: () => void;
   goTab: (t: Tab) => void;
+  profile: Profile;
+  onEditProfile: () => void;
 }) {
   const { currentTrack, playQueue, recent, playlists, tracksOf, downloaded, isPlaying, togglePlay, toggleShuffle, shuffle } =
     usePlayer();
 
-  const hero = currentTrack ?? recent[0] ?? TRACKS[0];
+  const forYou = useMemo(
+    () => TRACKS.filter((t) => profile.artists.includes(t.artist)),
+    [profile.artists],
+  );
+
+  const hero = currentTrack ?? recent[0] ?? forYou[0] ?? TRACKS[0];
   const [heroBase, heroGlow] = coverColors(hero.id);
   const heroPlaying = currentTrack?.id === hero.id && isPlaying;
 
@@ -179,7 +207,9 @@ function HomeScreen({
           {/* Saludo + botón de búsqueda */}
           <View style={styles.homeTop}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.hello}>{greeting()}</Text>
+              <Text style={styles.hello} numberOfLines={1}>
+                {greeting()}, {profile.name}
+              </Text>
               <Text style={styles.helloSub}>¿Qué quieres escuchar hoy?</Text>
             </View>
             <Pressable onPress={onSearch} style={styles.searchBtn} hitSlop={8}>
@@ -248,6 +278,31 @@ function HomeScreen({
             </View>
           )}
 
+          {/* Para ti: canciones de los artistas elegidos */}
+          {forYou.length > 0 && (
+            <View>
+              <Text style={styles.section}>Para ti</Text>
+              <FlatList
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                data={forYou}
+                keyExtractor={(t) => `foryou-${t.id}`}
+                contentContainerStyle={{ paddingHorizontal: 12 }}
+                renderItem={({ item, index }) => (
+                  <Pressable style={styles.card} onPress={() => playQueue(forYou, index)}>
+                    <Artwork seed={item.id} size={140} radius={12} />
+                    <Text style={styles.cardTitle} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.cardSub} numberOfLines={1}>
+                      {item.artist}
+                    </Text>
+                  </Pressable>
+                )}
+              />
+            </View>
+          )}
+
           {/* Mezclas para ti */}
           <Text style={styles.section}>Mezclas para ti</Text>
           <FlatList
@@ -274,7 +329,12 @@ function HomeScreen({
           </Text>
         </View>
       }
-      ListFooterComponent={<UpdateCard />}
+      ListFooterComponent={
+        <View>
+          <ProfileCard profile={profile} onEdit={onEditProfile} />
+          <UpdateCard />
+        </View>
+      }
       renderItem={({ item, index }) => (
         <TrackRow
           track={item}
@@ -543,7 +603,7 @@ function DownloadsScreen({ onMore }: { onMore: (t: Track) => void }) {
 }
 
 /* ---------- Pantalla principal ---------- */
-function Main() {
+function Main({ profile, onEditProfile }: { profile: Profile; onEditProfile: () => void }) {
   const [tab, setTab] = useState<Tab>('home');
   const [full, setFull] = useState(false);
   const [menuTrack, setMenuTrack] = useState<Track | null>(null);
@@ -562,7 +622,13 @@ function Main() {
 
       <View style={{ flex: 1 }}>
         {tab === 'home' && (
-          <HomeScreen onMore={setMenuTrack} onSearch={() => setTab('search')} goTab={setTab} />
+          <HomeScreen
+            onMore={setMenuTrack}
+            onSearch={() => setTab('search')}
+            goTab={setTab}
+            profile={profile}
+            onEditProfile={onEditProfile}
+          />
         )}
         {tab === 'search' && <SearchScreen onMore={setMenuTrack} />}
         {tab === 'playlists' && <PlaylistsScreen onMore={setMenuTrack} />}
@@ -579,9 +645,43 @@ function Main() {
 }
 
 export default function App() {
+  // undefined = cargando, null = todavía no hay perfil (primera vez)
+  const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    loadProfile().then(setProfile);
+  }, []);
+
+  if (profile === undefined) {
+    return (
+      <View style={[styles.root, { alignItems: 'center', justifyContent: 'center' }]}>
+        <StatusBar style="light" />
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
+  }
+
+  if (profile === null || editing) {
+    return (
+      <>
+        <StatusBar style="light" />
+        <Onboarding
+          initial={profile}
+          onCancel={profile ? () => setEditing(false) : undefined}
+          onDone={(p) => {
+            saveProfile(p);
+            setProfile(p);
+            setEditing(false);
+          }}
+        />
+      </>
+    );
+  }
+
   return (
     <PlayerProvider>
-      <Main />
+      <Main profile={profile} onEditProfile={() => setEditing(true)} />
     </PlayerProvider>
   );
 }
