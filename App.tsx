@@ -1290,7 +1290,7 @@ const styles = StyleSheet.create({
     borderColor: colors.accent,
   },
   followBtnOn: { backgroundColor: 'transparent', borderColor: colors.textMuted },
-  followText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  followText: { color: '#000', fontSize: 15, fontWeight: '800' },
 
   // Inicio
   homeTop: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14 },
@@ -1398,7 +1398,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     justifyContent: 'center',
   },
-  createText: { color: colors.text, fontWeight: '700' },
+  createText: { color: '#000', fontWeight: '700' },
   gridItem: { flex: 1, padding: 6, marginBottom: 12 },
   gridTitle: { color: colors.text, fontSize: 15, fontWeight: '600', marginTop: 8 },
   gridSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
@@ -1517,7 +1517,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pickCheckText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  pickCheckText: { color: '#000', fontSize: 15, fontWeight: '900' },
   pickCta: {
     backgroundColor: colors.accent,
     borderRadius: 28,
@@ -1527,7 +1527,7 @@ const styles = StyleSheet.create({
     marginBottom: insets.bottom,
     marginTop: 8,
   },
-  pickCtaText: { color: '#fff', fontSize: 17, fontWeight: '800' },
+  pickCtaText: { color: '#000', fontSize: 17, fontWeight: '800' },
   filterChip: {
     paddingHorizontal: 16,
     paddingVertical: 8,

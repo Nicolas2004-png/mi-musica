@@ -8,7 +8,7 @@ export const colors = {
   surfaceAlt: '#23232D',
   text: '#FFFFFF',
   textMuted: '#9B9BAF',
-  accent: '#FA2D48',
+  accent: '#1ED760',
   green: '#1ED760',
   danger: '#FF5A5F',
 };

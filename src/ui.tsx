@@ -461,10 +461,10 @@ export function TabBar<T extends string>({
     <View style={styles.tabBar}>
       {tabs.map((t) => (
         <Pressable key={t.key} onPress={() => onChange(t.key)} style={styles.tabItem}>
-          <Text style={[styles.tabIcon, active === t.key && { color: colors.accent }]}>
+          <Text style={[styles.tabIcon, active === t.key && { color: colors.text }]}>
             {t.icon}
           </Text>
-          <Text style={[styles.tabLabel, active === t.key && { color: colors.accent }]}>
+          <Text style={[styles.tabLabel, active === t.key && { color: colors.text }]}>
             {t.label}
           </Text>
         </Pressable>
