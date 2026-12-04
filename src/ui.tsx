@@ -9,6 +9,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { colors, coverColors, formatTime, insets } from './theme';
@@ -143,7 +144,51 @@ export function TrackRow({
   );
 }
 
-/* ---------- Mini reproductor flotante ---------- */
+/* ---------- Fondo con la portada difuminada (si no hay imagen, un degradado de colores) ---------- */
+export function CoverBackdrop({
+  track,
+  blur = 50,
+  dim = 0.45,
+}: {
+  track: Track | null;
+  blur?: number;
+  dim?: number;
+}) {
+  const uri = track?.image;
+  const [base, glow] = coverColors(track?.id ?? 'none');
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const showImage = !!uri && failedUri !== uri;
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: base }]} />
+      <View
+        style={{
+          position: 'absolute',
+          top: '-15%',
+          right: '-25%',
+          width: '90%',
+          aspectRatio: 1,
+          borderRadius: 999,
+          backgroundColor: glow,
+          opacity: 0.5,
+        }}
+      />
+      {showImage && (
+        <Image
+          source={{ uri }}
+          blurRadius={blur}
+          resizeMode="cover"
+          onError={() => uri && setFailedUri(uri)}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(0,0,0,${dim})` }]} />
+    </View>
+  );
+}
+
+/* ---------- Mini reproductor flotante (con la portada difuminada de fondo) ---------- */
 export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
   const { currentTrack, isPlaying, isBuffering, togglePlay, next, position, duration } =
     usePlayer();
@@ -151,16 +196,17 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
   const ratio = duration > 0 ? Math.min(1, position / duration) : 0;
   return (
     <Pressable onPress={onOpen} style={styles.mini}>
+      <CoverBackdrop track={currentTrack} blur={25} dim={0.5} />
       <Artwork seed={currentTrack.id} size={44} radius={8} uri={currentTrack.image} />
       <View style={{ flex: 1, marginLeft: 12 }}>
-        <Text style={styles.rowTitle} numberOfLines={1}>
+        <Text style={styles.miniTitle} numberOfLines={1}>
           {currentTrack.title}
         </Text>
-        <Text style={styles.rowSub} numberOfLines={1}>
+        <Text style={styles.miniSub} numberOfLines={1}>
           {currentTrack.artist}
         </Text>
       </View>
-      {isBuffering && <ActivityIndicator color={colors.accent} style={{ marginRight: 8 }} />}
+      {isBuffering && <ActivityIndicator color="#fff" style={{ marginRight: 8 }} />}
       <Pressable onPress={togglePlay} hitSlop={10} style={styles.miniBtn}>
         <Text style={styles.miniIcon}>{isPlaying ? '⏸' : '▶'}</Text>
       </Pressable>
@@ -275,10 +321,12 @@ export function TrackMenu({ track, onClose }: { track: Track | null; onClose: ()
   );
 }
 
-/* ---------- Reproductor completo ---------- */
+/* ---------- Reproductor completo (portada difuminada de fondo, estilo Apple Music) ---------- */
 export function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   // El menú se dibuja dentro de este modal para evitar problemas de modales apilados en iOS.
   const [menuTrack, setMenuTrack] = useState<Track | null>(null);
+  const [showQueue, setShowQueue] = useState(false);
+  const { width, height } = useWindowDimensions();
   const {
     currentTrack,
     isPlaying,
@@ -295,32 +343,54 @@ export function NowPlaying({ visible, onClose }: { visible: boolean; onClose: ()
     downloaded,
   } = usePlayer();
 
+  // La portada se adapta a pantallas pequeñas.
+  const cover = Math.max(160, Math.min(width - 56, 340, height * 0.4));
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.full}>
+        <CoverBackdrop track={currentTrack} blur={60} dim={0.55} />
+
         <View style={styles.grabber} />
         <View style={styles.fullTop}>
           <Pressable onPress={onClose} hitSlop={12}>
             <Text style={styles.close}>⌄</Text>
           </Pressable>
-          <Text style={styles.fullTopLabel}>Reproduciendo</Text>
+          <Text style={styles.fullTopLabel}>{showQueue ? 'A continuación' : 'Reproduciendo'}</Text>
           <Pressable
             onPress={() => currentTrack && setMenuTrack(currentTrack)}
             hitSlop={12}
             disabled={!currentTrack}
           >
-            <Text style={styles.moreText}>•••</Text>
+            <Text style={styles.moreLight}>•••</Text>
           </Pressable>
         </View>
 
-        <View style={styles.coverWrap}>
-          <Artwork
-            seed={currentTrack?.id ?? 'none'}
-            size={290}
-            radius={20}
-            uri={currentTrack?.image}
+        {showQueue ? (
+          <FlatList
+            data={queue}
+            keyExtractor={(t) => t.id}
+            style={{ flex: 1, marginTop: 12 }}
+            renderItem={({ item, index }) => (
+              <TrackRow
+                track={item}
+                active={item.id === currentTrack?.id}
+                onPress={() => playQueue(queue, index)}
+              />
+            )}
           />
-        </View>
+        ) : (
+          <View style={styles.coverArea}>
+            <View style={styles.coverWrap}>
+              <Artwork
+                seed={currentTrack?.id ?? 'none'}
+                size={cover}
+                radius={20}
+                uri={currentTrack?.image}
+              />
+            </View>
+          </View>
+        )}
 
         <View style={styles.titleRow}>
           <View style={{ flex: 1 }}>
@@ -360,19 +430,15 @@ export function NowPlaying({ visible, onClose }: { visible: boolean; onClose: ()
           </Pressable>
         </View>
 
-        <Text style={styles.queueTitle}>A continuación</Text>
-        <FlatList
-          data={queue}
-          keyExtractor={(t) => t.id}
-          style={{ flex: 1 }}
-          renderItem={({ item, index }) => (
-            <TrackRow
-              track={item}
-              active={item.id === currentTrack?.id}
-              onPress={() => playQueue(queue, index)}
-            />
-          )}
-        />
+        <View style={styles.bottomRow}>
+          <Pressable
+            onPress={() => setShowQueue((s) => !s)}
+            style={[styles.bottomBtn, showQueue && { backgroundColor: 'rgba(255,255,255,0.3)' }]}
+          >
+            <Text style={styles.bottomBtnText}>☰  {showQueue ? 'Ver portada' : 'Cola'}</Text>
+          </Pressable>
+        </View>
+
         <TrackMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
       </View>
     </Modal>
@@ -384,10 +450,12 @@ export function TabBar<T extends string>({
   tabs,
   active,
   onChange,
+  onCreate,
 }: {
   tabs: { key: T; label: string; icon: string }[];
   active: T;
   onChange: (key: T) => void;
+  onCreate?: () => void;
 }) {
   return (
     <View style={styles.tabBar}>
@@ -401,6 +469,12 @@ export function TabBar<T extends string>({
           </Text>
         </Pressable>
       ))}
+      {onCreate && (
+        <Pressable onPress={onCreate} style={styles.tabItem}>
+          <Text style={styles.tabIcon}>＋</Text>
+          <Text style={styles.tabLabel}>Crear</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -418,7 +492,7 @@ const styles = StyleSheet.create({
   badgeText: { color: colors.bg, fontSize: 11, fontWeight: '900', lineHeight: 13 },
 
   seekHit: { paddingVertical: 12, justifyContent: 'center' },
-  seekTrack: { height: 4, borderRadius: 2, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
+  seekTrack: { height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },
   seekFill: { height: 4, backgroundColor: colors.text },
   seekThumb: {
     position: 'absolute',
@@ -430,7 +504,7 @@ const styles = StyleSheet.create({
     top: 8,
   },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  time: { color: colors.textMuted, fontSize: 12 },
+  time: { color: 'rgba(255,255,255,0.7)', fontSize: 12 },
 
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 16 },
   rowTitle: { color: colors.text, fontSize: 16, fontWeight: '600' },
@@ -450,6 +524,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     overflow: 'hidden',
   },
+  miniTitle: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  miniSub: { color: 'rgba(255,255,255,0.7)', fontSize: 12 },
   miniBtn: { paddingHorizontal: 10 },
   miniIcon: { color: colors.text, fontSize: 22 },
   miniProgress: {
@@ -464,7 +540,7 @@ const styles = StyleSheet.create({
 
   full: {
     flex: 1,
-    backgroundColor: colors.bg,
+    backgroundColor: '#000',
     paddingTop: insets.top - 14,
     paddingBottom: insets.bottom,
     paddingHorizontal: 24,
@@ -474,15 +550,25 @@ const styles = StyleSheet.create({
     width: 40,
     height: 5,
     borderRadius: 3,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: 'rgba(255,255,255,0.35)',
     marginBottom: 8,
   },
   fullTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  fullTopLabel: { color: colors.textMuted, fontSize: 13, fontWeight: '600' },
-  close: { color: colors.text, fontSize: 30 },
+  fullTopLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
+  close: { color: '#fff', fontSize: 30 },
+  moreLight: { color: '#fff', fontSize: 16, letterSpacing: 1 },
+  coverArea: { flex: 1, justifyContent: 'center' },
+  bottomRow: { flexDirection: 'row', justifyContent: 'center', marginBottom: 8 },
+  bottomBtn: {
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  bottomBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   coverWrap: {
     alignSelf: 'center',
-    marginVertical: 20,
+    marginVertical: 12,
     shadowColor: '#000',
     shadowOpacity: 0.5,
     shadowRadius: 24,
@@ -490,16 +576,16 @@ const styles = StyleSheet.create({
     elevation: 16,
   },
   titleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
-  fullTitle: { color: colors.text, fontSize: 22, fontWeight: '800' },
-  fullArtist: { color: colors.textMuted, fontSize: 16, marginTop: 2 },
+  fullTitle: { color: '#fff', fontSize: 22, fontWeight: '800' },
+  fullArtist: { color: 'rgba(255,255,255,0.75)', fontSize: 16, marginTop: 2 },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginVertical: 14,
   },
-  ctrl: { color: colors.text, fontSize: 32 },
-  ctrlSmall: { color: colors.textMuted, fontSize: 22 },
+  ctrl: { color: '#fff', fontSize: 32 },
+  ctrlSmall: { color: 'rgba(255,255,255,0.75)', fontSize: 22 },
   playBtn: {
     width: 72,
     height: 72,

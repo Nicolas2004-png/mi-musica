@@ -4,6 +4,7 @@ import {
   Alert,
   BackHandler,
   FlatList,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,7 +30,7 @@ import {
 } from './src/jamendo';
 import { colors, coverColors, insets } from './src/theme';
 
-type Tab = 'home' | 'search' | 'playlists' | 'downloads';
+type Tab = 'home' | 'search' | 'library';
 
 // Pantallas que se abren encima de las pestañas (se pueden apilar).
 type ViewItem = { kind: 'artist'; artist: Artist } | { kind: 'genre'; genre: Genre };
@@ -37,8 +38,7 @@ type ViewItem = { kind: 'artist'; artist: Artist } | { kind: 'genre'; genre: Gen
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'home', label: 'Inicio', icon: '⌂' },
   { key: 'search', label: 'Buscar', icon: '⌕' },
-  { key: 'playlists', label: 'Listas', icon: '☰' },
-  { key: 'downloads', label: 'Descargas', icon: '↓' },
+  { key: 'library', label: 'Tu biblioteca', icon: '☰' },
 ];
 
 function greeting(): string {
@@ -271,20 +271,41 @@ function HomeScreen({
   const popularList = popular.data ?? [];
   const forYou = forYouState.data ?? [];
 
-  const hero = currentTrack ?? recent[0] ?? forYou[0] ?? popularList[0] ?? null;
-  const [heroBase, heroGlow] = coverColors(hero?.id ?? 'hero');
-  const heroPlaying = !!hero && currentTrack?.id === hero.id && isPlaying;
+  // Accesos rápidos (2 columnas): tus artistas y lo último que escuchaste, mezclados.
+  type Quick = { key: string; label: string; seed: string; image?: string; round: boolean; run: () => void };
+  const quick: Quick[] = [];
+  const artistsQ = followed.slice(0, 3);
+  const recentQ = (recent.length > 0 ? recent : forYou.length > 0 ? forYou : popularList).slice(0, 6);
+  artistsQ.forEach((a) =>
+    quick.push({
+      key: `a-${a.id}`,
+      label: a.name,
+      seed: `artist-${a.id}`,
+      image: a.image,
+      round: true,
+      run: () => onOpenArtist(a),
+    }),
+  );
+  recentQ.forEach((t, i) => {
+    if (quick.length >= 6) return;
+    quick.push({
+      key: `t-${t.id}`,
+      label: t.title,
+      seed: t.id,
+      image: t.image,
+      round: false,
+      run: () => playQueue(recentQ, i),
+    });
+  });
 
-  const playHero = () => {
-    if (!hero) return;
-    if (currentTrack?.id === hero.id) {
-      togglePlay();
-      return;
-    }
-    const pool = [recent, forYou, popularList].find((list) => list.some((t) => t.id === hero.id));
-    if (pool) playQueue(pool, pool.findIndex((t) => t.id === hero.id));
-    else playQueue([hero], 0);
-  };
+  const [filter, setFilter] = useState<'all' | 'foryou' | 'recent' | 'popular'>('all');
+  const show = (k: 'foryou' | 'recent' | 'popular') => filter === 'all' || filter === k;
+  const FILTERS: { key: typeof filter; label: string }[] = [
+    { key: 'all', label: 'Todo' },
+    { key: 'foryou', label: 'Para ti' },
+    { key: 'recent', label: 'Recientes' },
+    { key: 'popular', label: 'Popular' },
+  ];
 
   // Artistas populares que todavía no sigues.
   const suggested = (artists.data ?? []).filter((a) => !followed.some((f) => f.id === a.id));
@@ -302,21 +323,36 @@ function HomeScreen({
         </Pressable>
       </View>
 
-      {hero && (
-        <View style={[styles.hero, { backgroundColor: heroBase }]}>
-          <View style={[styles.heroGlow, { backgroundColor: heroGlow }]} />
-          <Text style={styles.heroLabel}>
-            {currentTrack ? 'Reproduciendo ahora' : recent[0] ? 'Continuar escuchando' : 'Para empezar'}
-          </Text>
-          <Text style={styles.heroTitle} numberOfLines={2}>
-            {hero.title}
-          </Text>
-          <Text style={styles.heroArtist} numberOfLines={1}>
-            {hero.artist}
-          </Text>
-          <Pressable onPress={playHero} style={styles.heroPlay}>
-            <Text style={styles.heroPlayText}>{heroPlaying ? '⏸  Pausar' : '▶  Reproducir'}</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 14 }}
+      >
+        {FILTERS.map((f) => (
+          <Pressable
+            key={f.key}
+            onPress={() => setFilter(f.key)}
+            style={[styles.filterChip, filter === f.key && styles.filterChipOn]}
+          >
+            <Text style={[styles.filterText, filter === f.key && styles.filterTextOn]}>
+              {f.label}
+            </Text>
           </Pressable>
+        ))}
+      </ScrollView>
+
+      {filter === 'all' && quick.length > 0 && (
+        <View style={styles.quickGrid}>
+          {quick.map((q) => (
+            <Pressable key={q.key} onPress={q.run} style={styles.quickTile}>
+              <View style={styles.quickInner}>
+                <Artwork seed={q.seed} size={52} radius={q.round ? 26 : 0} uri={q.image} />
+                <Text style={styles.quickText} numberOfLines={2}>
+                  {q.label}
+                </Text>
+              </View>
+            </Pressable>
+          ))}
         </View>
       )}
 
@@ -325,7 +361,8 @@ function HomeScreen({
         <ErrorBox onRetry={popular.reload} detail={popular.error} />
       )}
 
-      <Text style={styles.section}>Explora por género</Text>
+      {filter === 'all' && <Text style={styles.section}>Explora por género</Text>}
+      {filter === 'all' && (
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -337,19 +374,22 @@ function HomeScreen({
           </Pressable>
         ))}
       </ScrollView>
+      )}
 
-      <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />
+      {filter === 'all' && <ArtistRow title="Tus artistas" artists={followed} onOpen={onOpenArtist} />}
 
-      {followed.length === 0 && suggested.length > 0 && (
+      {filter === 'all' && followed.length === 0 && suggested.length > 0 && (
         <Text style={styles.hint}>Toca un artista para escuchar su música y seguirlo.</Text>
       )}
-      <ArtistRow
-        title={followed.length === 0 ? 'Elige tus artistas' : 'Artistas populares'}
-        artists={suggested}
-        onOpen={onOpenArtist}
-      />
+      {filter === 'all' && (
+        <ArtistRow
+          title={followed.length === 0 ? 'Elige tus artistas' : 'Artistas populares'}
+          artists={suggested}
+          onOpen={onOpenArtist}
+        />
+      )}
 
-      {forYou.length > 0 && (
+      {show('foryou') && forYou.length > 0 && (
         <View>
           <Text style={styles.section}>Para ti</Text>
           <FlatList
@@ -360,7 +400,7 @@ function HomeScreen({
             contentContainerStyle={{ paddingHorizontal: 12 }}
             renderItem={({ item, index }) => (
               <Pressable style={styles.card} onPress={() => playQueue(forYou, index)}>
-                <Artwork seed={item.id} size={140} radius={12} uri={item.image} />
+                <Artwork seed={item.id} size={160} radius={6} uri={item.image} />
                 <Text style={styles.cardTitle} numberOfLines={1}>
                   {item.title}
                 </Text>
@@ -373,7 +413,7 @@ function HomeScreen({
         </View>
       )}
 
-      {recent.length > 0 && (
+      {show('recent') && recent.length > 0 && (
         <View>
           <Text style={styles.section}>Escuchadas recientemente</Text>
           <FlatList
@@ -384,7 +424,7 @@ function HomeScreen({
             contentContainerStyle={{ paddingHorizontal: 12 }}
             renderItem={({ item, index }) => (
               <Pressable style={styles.card} onPress={() => playQueue(recent, index)}>
-                <Artwork seed={item.id} size={140} radius={12} uri={item.image} />
+                <Artwork seed={item.id} size={160} radius={6} uri={item.image} />
                 <Text style={styles.cardTitle} numberOfLines={1}>
                   {item.title}
                 </Text>
@@ -397,7 +437,7 @@ function HomeScreen({
         </View>
       )}
 
-      {popularList.length > 0 && (
+      {show('popular') && popularList.length > 0 && (
         <View>
           <Text style={styles.section}>Lo más escuchado esta semana</Text>
           {popularList.map((item, index) => (
@@ -414,6 +454,7 @@ function HomeScreen({
 
       <UpdateCard />
       <Attribution />
+      <View style={{ height: 16 }} />
     </ScrollView>
   );
 }
@@ -820,6 +861,112 @@ function DownloadsScreen({ onMore }: { onMore: (t: Track) => void }) {
   );
 }
 
+/* ---------- Tu biblioteca: listas, artistas y descargas ---------- */
+function LibraryScreen({
+  onMore,
+  onOpenArtist,
+}: {
+  onMore: (t: Track) => void;
+  onOpenArtist: (a: Artist) => void;
+}) {
+  const { followed } = usePlayer();
+  const [section, setSection] = useState<'lists' | 'artists' | 'downloads'>('lists');
+  const SECTIONS: { key: typeof section; label: string }[] = [
+    { key: 'lists', label: 'Listas' },
+    { key: 'artists', label: 'Artistas' },
+    { key: 'downloads', label: 'Descargas' },
+  ];
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 10 }}
+      >
+        {SECTIONS.map((x) => (
+          <Pressable
+            key={x.key}
+            onPress={() => setSection(x.key)}
+            style={[styles.filterChip, section === x.key && styles.filterChipOn]}
+          >
+            <Text style={[styles.filterText, section === x.key && styles.filterTextOn]}>
+              {x.label}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      <View style={{ flex: 1 }}>
+        {section === 'lists' && <PlaylistsScreen onMore={onMore} />}
+        {section === 'downloads' && <DownloadsScreen onMore={onMore} />}
+        {section === 'artists' && (
+          <FlatList
+            data={followed}
+            keyExtractor={(a) => a.id}
+            ListEmptyComponent={
+              <Text style={styles.empty}>
+                Aún no sigues a ningún artista. Búscalos en “Buscar” y pulsa Seguir.
+              </Text>
+            }
+            renderItem={({ item }) => <ArtistRow2 artist={item} onPress={() => onOpenArtist(item)} />}
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+
+function ArtistRow2({ artist, onPress }: { artist: Artist; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={styles.libArtist}>
+      <Artwork seed={`artist-${artist.id}`} size={56} radius={28} uri={artist.image} />
+      <View style={{ marginLeft: 14, flex: 1 }}>
+        <Text style={styles.libArtistName} numberOfLines={1}>
+          {artist.name}
+        </Text>
+        <Text style={styles.libArtistSub}>Artista</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/* ---------- Crear lista (botón "Crear" del centro) ---------- */
+function CreateListModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { createPlaylist } = usePlayer();
+  const [name, setName] = useState('');
+  const submit = () => {
+    createPlaylist(name.trim() || 'Mi lista');
+    setName('');
+    onClose();
+  };
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.modalBack} onPress={onClose}>
+        <Pressable style={styles.modalCard} onPress={() => {}}>
+          <Text style={styles.modalTitle}>Nueva lista de reproducción</Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder="Nombre de la lista"
+            placeholderTextColor={colors.textMuted}
+            style={styles.modalInput}
+            autoFocus
+            onSubmitEditing={submit}
+          />
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 14 }}>
+            <Pressable onPress={onClose} style={styles.modalBtnGhost}>
+              <Text style={styles.modalBtnGhostText}>Cancelar</Text>
+            </Pressable>
+            <Pressable onPress={submit} style={styles.modalBtn}>
+              <Text style={styles.modalBtnText}>Crear</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 /* ---------- Primera vez: elegir artistas (estilo Spotify) ---------- */
 const MIN_PICK = 3;
 
@@ -938,6 +1085,7 @@ function ArtistPicker({
 function Main() {
   const [tab, setTab] = useState<Tab>('home');
   const [full, setFull] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [menuTrack, setMenuTrack] = useState<Track | null>(null);
   const [stack, setStack] = useState<ViewItem[]>([]);
   const top = stack[stack.length - 1];
@@ -960,8 +1108,7 @@ function Main() {
   const titles: Record<Tab, string | null> = {
     home: null,
     search: 'Buscar',
-    playlists: 'Listas',
-    downloads: 'Descargas',
+    library: 'Tu biblioteca',
   };
   const title = top ? null : titles[tab];
 
@@ -1003,8 +1150,9 @@ function Main() {
                 onOpenGenre={openGenre}
               />
             )}
-            {tab === 'playlists' && <PlaylistsScreen onMore={setMenuTrack} />}
-            {tab === 'downloads' && <DownloadsScreen onMore={setMenuTrack} />}
+            {tab === 'library' && (
+              <LibraryScreen onMore={setMenuTrack} onOpenArtist={openArtist} />
+            )}
           </>
         )}
       </View>
@@ -1017,7 +1165,9 @@ function Main() {
           setStack([]);
           setTab(t);
         }}
+        onCreate={() => setCreating(true)}
       />
+      <CreateListModal visible={creating} onClose={() => setCreating(false)} />
 
       <NowPlaying visible={full} onClose={() => setFull(false)} />
       <TrackMenu track={menuTrack} onClose={() => setMenuTrack(null)} />
@@ -1378,4 +1528,50 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   pickCtaText: { color: '#fff', fontSize: 17, fontWeight: '800' },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: colors.surfaceAlt,
+  },
+  filterChipOn: { backgroundColor: colors.green },
+  filterText: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  filterTextOn: { color: '#000' },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, marginBottom: 6 },
+  quickTile: {
+    width: '50%',
+    padding: 4,
+  },
+  quickInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  quickText: {
+    flex: 1,
+    marginHorizontal: 10,
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  libArtist: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 8 },
+  libArtistName: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  libArtistSub: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
+  modalBack: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', padding: 24 },
+  modalCard: { backgroundColor: colors.surface, borderRadius: 18, padding: 20 },
+  modalTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginBottom: 12 },
+  modalInput: {
+    backgroundColor: colors.surfaceAlt,
+    color: colors.text,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+  },
+  modalBtn: { backgroundColor: colors.green, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 20 },
+  modalBtnText: { color: '#000', fontWeight: '800' },
+  modalBtnGhost: { paddingHorizontal: 16, paddingVertical: 10 },
+  modalBtnGhostText: { color: colors.textMuted, fontWeight: '700' },
 });
