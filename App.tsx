@@ -29,6 +29,7 @@ import {
   searchTracks,
 } from './src/jamendo';
 import { colors, coverColors, insets } from './src/theme';
+import { useLocalMusic } from './src/localMusic';
 
 type Tab = 'home' | 'search' | 'library';
 
@@ -470,6 +471,7 @@ function SearchScreen({
   onOpenGenre: (g: Genre) => void;
 }) {
   const { currentTrack, playQueue, followed } = usePlayer();
+  const mine = useLocalMusic();
   const [query, setQuery] = useState('');
   const [result, setResult] = useState<{
     loading: boolean;
@@ -556,6 +558,29 @@ function SearchScreen({
           </View>
         </View>
       )}
+
+      {searching &&
+        (() => {
+          const n = query.trim().toLowerCase();
+          const mineHits = mine.tracks.filter((t) =>
+            `${t.artist} ${t.title}`.toLowerCase().includes(n),
+          );
+          if (mineHits.length === 0) return null;
+          return (
+            <View>
+              <Text style={styles.section}>En tu música</Text>
+              {mineHits.map((item, index) => (
+                <TrackRow
+                  key={item.id}
+                  track={item}
+                  active={item.id === currentTrack?.id}
+                  onPress={() => playQueue(mineHits, index)}
+                  onMore={() => onMore(item)}
+                />
+              ))}
+            </View>
+          );
+        })()}
 
       {searching && result.loading && <Loading />}
       {searching && result.error && (
@@ -861,6 +886,94 @@ function DownloadsScreen({ onMore }: { onMore: (t: Track) => void }) {
   );
 }
 
+/* ---------- Mis canciones: música propia, agrupada por artista ---------- */
+function MyMusicScreen({ onMore }: { onMore: (t: Track) => void }) {
+  const { currentTrack, playQueue } = usePlayer();
+  const { tracks, importFiles, remove } = useLocalMusic();
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const add = async () => {
+    setBusy(true);
+    try {
+      const n = await importFiles();
+      if (n > 0) Alert.alert('Listo', `Se agregaron ${n} canciones.`);
+    } catch {
+      Alert.alert('No se pudo importar', 'Inténtalo de nuevo con otro archivo de audio.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const needle = q.trim().toLowerCase();
+  const shown = needle
+    ? tracks.filter((t) => `${t.artist} ${t.title}`.toLowerCase().includes(needle))
+    : tracks;
+  const sorted = [...shown].sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
+  const artistNames = Array.from(new Set(sorted.map((t) => t.artist)));
+
+  return (
+    <FlatList
+      data={sorted}
+      keyExtractor={(t) => t.id}
+      keyboardShouldPersistTaps="handled"
+      ListHeaderComponent={
+        <View>
+          <View style={styles.offlineCard}>
+            <Text style={styles.offlineTitle}>Tu música, en tu teléfono</Text>
+            <Text style={styles.offlineSub}>
+              Agrega tus mp3 (por ejemplo, de Metallica). Si el archivo se llama “Artista - Canción.mp3”,
+              la app separa el artista y la canción sola. Suenan sin internet.
+            </Text>
+          </View>
+          <Pressable onPress={add} disabled={busy} style={[styles.bigBtn, { marginHorizontal: 16 }]}>
+            {busy ? (
+              <ActivityIndicator color={colors.accent} />
+            ) : (
+              <Text style={styles.bigBtnText}>＋  Agregar canciones</Text>
+            )}
+          </Pressable>
+          {tracks.length > 0 && (
+            <TextInput
+              value={q}
+              onChangeText={setQ}
+              placeholder="Buscar artista o canción en tu música"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.search, { marginTop: 12 }]}
+            />
+          )}
+          {artistNames.length > 0 && (
+            <Text style={styles.hint}>
+              {artistNames.length} artistas · {sorted.length} canciones
+            </Text>
+          )}
+        </View>
+      }
+      ListEmptyComponent={
+        <Text style={styles.empty}>
+          {tracks.length === 0
+            ? 'Aún no has agregado canciones.'
+            : 'No hay resultados en tu música.'}
+        </Text>
+      }
+      renderItem={({ item, index }) => (
+        <TrackRow
+          track={item}
+          active={item.id === currentTrack?.id}
+          onPress={() => playQueue(sorted, index)}
+          onMore={() =>
+            Alert.alert(item.title, item.artist, [
+              { text: 'Cancelar', style: 'cancel' },
+              { text: 'Agregar a una lista', onPress: () => onMore(item) },
+              { text: 'Quitar de mi música', style: 'destructive', onPress: () => remove(item) },
+            ])
+          }
+        />
+      )}
+    />
+  );
+}
+
 /* ---------- Tu biblioteca: listas, artistas y descargas ---------- */
 function LibraryScreen({
   onMore,
@@ -870,9 +983,10 @@ function LibraryScreen({
   onOpenArtist: (a: Artist) => void;
 }) {
   const { followed } = usePlayer();
-  const [section, setSection] = useState<'lists' | 'artists' | 'downloads'>('lists');
+  const [section, setSection] = useState<'lists' | 'mine' | 'artists' | 'downloads'>('lists');
   const SECTIONS: { key: typeof section; label: string }[] = [
     { key: 'lists', label: 'Listas' },
+    { key: 'mine', label: 'Mis canciones' },
     { key: 'artists', label: 'Artistas' },
     { key: 'downloads', label: 'Descargas' },
   ];
@@ -898,6 +1012,7 @@ function LibraryScreen({
       </ScrollView>
       <View style={{ flex: 1 }}>
         {section === 'lists' && <PlaylistsScreen onMore={onMore} />}
+        {section === 'mine' && <MyMusicScreen onMore={onMore} />}
         {section === 'downloads' && <DownloadsScreen onMore={onMore} />}
         {section === 'artists' && (
           <FlatList

@@ -279,6 +279,11 @@ export function TrackMenu({ track, onClose }: { track: Track | null; onClose: ()
                     Quitar descarga
                   </Text>
                 </Pressable>
+              ) : track?.license === 'local' ? (
+                <View style={[styles.sheetItem, { opacity: 0.6 }]}>
+                  <Text style={styles.sheetIcon}>✓</Text>
+                  <Text style={styles.sheetLabel}>Ya está en tu teléfono (sin conexión)</Text>
+                </View>
               ) : track?.downloadAllowed === false ? (
                 <View style={[styles.sheetItem, { opacity: 0.5 }]}>
                   <Text style={styles.sheetIcon}>🚫</Text>
