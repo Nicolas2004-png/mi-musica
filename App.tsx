@@ -156,7 +156,7 @@ function PlayButtons({ tracks }: { tracks: Track[] }) {
         onPress={() => playQueue(tracks, 0)}
         style={[styles.bigBtn, disabled && { opacity: 0.4 }]}
       >
-        <Text style={styles.bigBtnText}>▶  Reproducir</Text>
+        <Text style={styles.bigBtnText}>Reproducir</Text>
       </Pressable>
       <Pressable
         disabled={disabled}
@@ -166,7 +166,7 @@ function PlayButtons({ tracks }: { tracks: Track[] }) {
         }}
         style={[styles.bigBtn, disabled && { opacity: 0.4 }]}
       >
-        <Text style={styles.bigBtnText}>🔀  Aleatorio</Text>
+        <Text style={styles.bigBtnText}>Aleatorio</Text>
       </Pressable>
     </View>
   );
@@ -236,8 +236,10 @@ function HomeScreen({
   onSearch,
   onOpenArtist,
   onOpenGenre,
+  onSettings,
 }: {
   onMore: (t: Track) => void;
+  onSettings: () => void;
   onSearch: () => void;
   onOpenArtist: (a: Artist) => void;
   onOpenGenre: (g: Genre) => void;
@@ -318,6 +320,9 @@ function HomeScreen({
           <Text style={styles.hello}>{greeting()}</Text>
           <Text style={styles.helloSub}>¿Qué quieres escuchar hoy?</Text>
         </View>
+        <Pressable onPress={onSettings} style={styles.gearBtn} hitSlop={8}>
+          <Text style={styles.gearIcon}>⚙\uFE0E</Text>
+        </Pressable>
         <Pressable onPress={onSearch} style={styles.searchBtn} hitSlop={8}>
           <Text style={styles.searchBtnIcon}>⌕</Text>
           <Text style={styles.searchBtnText}>Buscar</Text>
@@ -453,7 +458,6 @@ function HomeScreen({
         </View>
       )}
 
-      <UpdateCard />
       <Attribution />
       <View style={{ height: 16 }} />
     </ScrollView>
@@ -1045,6 +1049,71 @@ function ArtistRow2({ artist, onPress }: { artist: Artist; onPress: () => void }
   );
 }
 
+/* ---------- Configuración ---------- */
+function SettingsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { savedTracks, removeDownloaded, followed, toggleFollow } = usePlayer();
+  const offline = savedTracks();
+  const version = Updates.isEnabled && Updates.updateId ? Updates.updateId.slice(0, 8) : 'desarrollo';
+
+  const clearDownloads = () =>
+    Alert.alert('Quitar descargas', `¿Borrar las ${offline.length} canciones descargadas?`, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Borrar', style: 'destructive', onPress: () => offline.forEach((t) => removeDownloaded(t)) },
+    ]);
+  const unfollowAll = () =>
+    Alert.alert('Dejar de seguir', `¿Dejar de seguir a ${followed.length} artistas?`, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Confirmar', style: 'destructive', onPress: () => followed.forEach((a) => toggleFollow(a)) },
+    ]);
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <View style={[styles.root, { paddingTop: insets.top }]}>
+        <View style={styles.setTop}>
+          <Pressable onPress={onClose} hitSlop={12}>
+            <Text style={styles.setBack}>‹</Text>
+          </Pressable>
+          <Text style={styles.setTitle}>Configuración</Text>
+          <View style={{ width: 24 }} />
+        </View>
+        <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+          <Text style={styles.setSection}>Actualizaciones</Text>
+          <UpdateCard />
+
+          <Text style={styles.setSection}>Tu contenido</Text>
+          <Pressable
+            style={[styles.setItem, offline.length === 0 && { opacity: 0.4 }]}
+            disabled={offline.length === 0}
+            onPress={clearDownloads}
+          >
+            <Text style={styles.setItemText}>Quitar todas las descargas</Text>
+            <Text style={styles.setItemSub}>{offline.length}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.setItem, followed.length === 0 && { opacity: 0.4 }]}
+            disabled={followed.length === 0}
+            onPress={unfollowAll}
+          >
+            <Text style={styles.setItemText}>Dejar de seguir a todos los artistas</Text>
+            <Text style={styles.setItemSub}>{followed.length}</Text>
+          </Pressable>
+
+          <Text style={styles.setSection}>Acerca de</Text>
+          <View style={styles.setItem}>
+            <Text style={styles.setItemText}>Versión</Text>
+            <Text style={styles.setItemSub}>{version}</Text>
+          </View>
+          <View style={styles.setItem}>
+            <Text style={styles.setItemText}>Licencia</Text>
+            <Text style={styles.setItemSub}>MIT · código libre</Text>
+          </View>
+          <Attribution />
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
 /* ---------- Crear lista (botón "Crear" del centro) ---------- */
 function CreateListModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { createPlaylist } = usePlayer();
@@ -1201,6 +1270,7 @@ function Main() {
   const [tab, setTab] = useState<Tab>('home');
   const [full, setFull] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [settings, setSettings] = useState(false);
   const [menuTrack, setMenuTrack] = useState<Track | null>(null);
   const [stack, setStack] = useState<ViewItem[]>([]);
   const top = stack[stack.length - 1];
@@ -1256,6 +1326,7 @@ function Main() {
                 onSearch={() => setTab('search')}
                 onOpenArtist={openArtist}
                 onOpenGenre={openGenre}
+                onSettings={() => setSettings(true)}
               />
             )}
             {tab === 'search' && (
@@ -1282,6 +1353,7 @@ function Main() {
         }}
         onCreate={() => setCreating(true)}
       />
+      <SettingsModal visible={settings} onClose={() => setSettings(false)} />
       <CreateListModal visible={creating} onClose={() => setCreating(false)} />
 
       <NowPlaying visible={full} onClose={() => setFull(false)} />
@@ -1642,6 +1714,15 @@ const styles = StyleSheet.create({
     marginBottom: insets.bottom,
     marginTop: 8,
   },
+  gearBtn: { paddingHorizontal: 10, paddingVertical: 6, marginRight: 4 },
+  gearIcon: { color: colors.text, fontSize: 22 },
+  setTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  setBack: { color: colors.text, fontSize: 34, lineHeight: 34 },
+  setTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  setSection: { color: colors.textMuted, fontSize: 13, fontWeight: '700', marginTop: 22, marginBottom: 8, paddingHorizontal: 16, textTransform: 'uppercase' },
+  setItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },
+  setItemText: { color: colors.text, fontSize: 16, flex: 1 },
+  setItemSub: { color: colors.textMuted, fontSize: 14 },
   pickCtaText: { color: '#000', fontSize: 17, fontWeight: '800' },
   filterChip: {
     paddingHorizontal: 16,

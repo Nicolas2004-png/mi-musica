@@ -144,6 +144,86 @@ export function TrackRow({
   );
 }
 
+/* ---------- Iconos minimalistas dibujados con formas (sin emojis de colores) ---------- */
+export function Icon({
+  name,
+  size = 24,
+  color = '#fff',
+}: {
+  name: 'play' | 'pause' | 'next' | 'prev' | 'shuffle' | 'repeat' | 'repeat-one';
+  size?: number;
+  color?: string;
+}) {
+  const tri = (dir: 'right' | 'left', h: number) => ({
+    width: 0,
+    height: 0,
+    borderTopWidth: h / 2,
+    borderBottomWidth: h / 2,
+    borderTopColor: 'transparent' as const,
+    borderBottomColor: 'transparent' as const,
+    ...(dir === 'right'
+      ? { borderLeftWidth: h * 0.85, borderLeftColor: color }
+      : { borderRightWidth: h * 0.85, borderRightColor: color }),
+  });
+  const box = { width: size, height: size, alignItems: 'center' as const, justifyContent: 'center' as const };
+
+  if (name === 'play')
+    return (
+      <View style={[box, { paddingLeft: size * 0.12 }]}>
+        <View style={tri('right', size * 0.85)} />
+      </View>
+    );
+  if (name === 'pause')
+    return (
+      <View style={[box, { flexDirection: 'row', gap: size * 0.16 }]}>
+        <View style={{ width: size * 0.22, height: size * 0.8, borderRadius: 2, backgroundColor: color }} />
+        <View style={{ width: size * 0.22, height: size * 0.8, borderRadius: 2, backgroundColor: color }} />
+      </View>
+    );
+  if (name === 'next')
+    return (
+      <View style={[box, { flexDirection: 'row' }]}>
+        <View style={tri('right', size * 0.7)} />
+        <View style={{ width: size * 0.12, height: size * 0.7, backgroundColor: color, borderRadius: 1 }} />
+      </View>
+    );
+  if (name === 'prev')
+    return (
+      <View style={[box, { flexDirection: 'row' }]}>
+        <View style={{ width: size * 0.12, height: size * 0.7, backgroundColor: color, borderRadius: 1 }} />
+        <View style={tri('left', size * 0.7)} />
+      </View>
+    );
+  if (name === 'shuffle')
+    return (
+      <View style={box}>
+        <Text style={{ color, fontSize: size * 0.95, lineHeight: size * 1.1, includeFontPadding: false }}>
+          ⇄
+        </Text>
+      </View>
+    );
+  return (
+    <View style={box}>
+      <Text style={{ color, fontSize: size * 0.95, lineHeight: size * 1.1, includeFontPadding: false }}>
+        ↻
+      </Text>
+      {name === 'repeat-one' && (
+        <Text
+          style={{
+            position: 'absolute',
+            color,
+            fontSize: size * 0.38,
+            fontWeight: '900',
+            includeFontPadding: false,
+          }}
+        >
+          1
+        </Text>
+      )}
+    </View>
+  );
+}
+
 /* ---------- Fondo con la portada difuminada (si no hay imagen, un degradado de colores) ---------- */
 export function CoverBackdrop({
   track,
@@ -208,10 +288,10 @@ export function MiniPlayer({ onOpen }: { onOpen: () => void }) {
       </View>
       {isBuffering && <ActivityIndicator color="#fff" style={{ marginRight: 8 }} />}
       <Pressable onPress={togglePlay} hitSlop={10} style={styles.miniBtn}>
-        <Text style={styles.miniIcon}>{isPlaying ? '⏸' : '▶'}</Text>
+        <Icon name={isPlaying ? 'pause' : 'play'} size={22} />
       </Pressable>
       <Pressable onPress={next} hitSlop={10} style={styles.miniBtn}>
-        <Text style={styles.miniIcon}>⏭</Text>
+        <Icon name="next" size={22} />
       </Pressable>
       <View style={styles.miniProgress}>
         <View style={[styles.miniProgressFill, { width: `${ratio * 100}%` }]} />
@@ -286,7 +366,7 @@ export function TrackMenu({ track, onClose }: { track: Track | null; onClose: ()
                 </View>
               ) : track?.downloadAllowed === false ? (
                 <View style={[styles.sheetItem, { opacity: 0.5 }]}>
-                  <Text style={styles.sheetIcon}>🚫</Text>
+                  <Text style={styles.sheetIcon}>⊘</Text>
                   <Text style={styles.sheetLabel}>El autor no permite descargar esta canción</Text>
                 </View>
               ) : (
@@ -413,25 +493,27 @@ export function NowPlaying({ visible, onClose }: { visible: boolean; onClose: ()
 
         <View style={styles.controls}>
           <Pressable onPress={toggleShuffle} hitSlop={10}>
-            <Text style={[styles.ctrlSmall, shuffle && { color: colors.green }]}>🔀</Text>
+            <Icon name="shuffle" size={24} color={shuffle ? colors.green : 'rgba(255,255,255,0.8)'} />
           </Pressable>
           <Pressable onPress={previous} hitSlop={10}>
-            <Text style={styles.ctrl}>⏮</Text>
+            <Icon name="prev" size={34} />
           </Pressable>
           <Pressable onPress={togglePlay} style={styles.playBtn}>
             {isBuffering ? (
               <ActivityIndicator color={colors.bg} />
             ) : (
-              <Text style={styles.playIcon}>{isPlaying ? '⏸' : '▶'}</Text>
+              <Icon name={isPlaying ? 'pause' : 'play'} size={30} color={colors.bg} />
             )}
           </Pressable>
           <Pressable onPress={next} hitSlop={10}>
-            <Text style={styles.ctrl}>⏭</Text>
+            <Icon name="next" size={34} />
           </Pressable>
           <Pressable onPress={cycleRepeat} hitSlop={10}>
-            <Text style={[styles.ctrlSmall, repeat !== 'off' && { color: colors.green }]}>
-              {repeat === 'one' ? '🔂' : '🔁'}
-            </Text>
+            <Icon
+              name={repeat === 'one' ? 'repeat-one' : 'repeat'}
+              size={24}
+              color={repeat !== 'off' ? colors.green : 'rgba(255,255,255,0.8)'}
+            />
           </Pressable>
         </View>
 
